@@ -23,7 +23,7 @@ export default defineConfig({
       formats: ["es"],
       fileName: () => "node.js",
     },
-    rollupOptions: {
+    rolldownOptions: {
       external: (id) =>
         id.startsWith("node:") ||
         external.some((name) => id === name || id.startsWith(`${name}/`)),

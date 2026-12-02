@@ -73,7 +73,11 @@ function createBrowserFileWorker(options = {}) {
   }
 }
 async function createNodeFileWorker() {
-  const moduleName = "node:worker_threads",
+  // Built at run time so that no bundler, this project's or a host's, tries to resolve it for a browser.
+  const moduleName = [
+      "node",
+      process.release.name === "node" ? "worker_threads" : "",
+    ].join(":"),
     { Worker } = await import(moduleName),
     worker = new Worker(
       `const {parentPort}=require("node:worker_threads");globalThis.self=globalThis;globalThis.postMessage=v=>parentPort.postMessage(v);parentPort.on("message",data=>globalThis.onmessage({data}));

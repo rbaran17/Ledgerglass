@@ -5,7 +5,6 @@ export default defineConfig({
   plugins: [workerSourceVite(), react()],
   base: "./",
   build: {
-    commonjsOptions: { transformMixedEsModules: true },
     chunkSizeWarningLimit: 1800,
   },
 });

@@ -19,7 +19,7 @@ export default defineConfig({
       fileName: () => "ledgerglass.js",
       cssFileName: "ledgerglass",
     },
-    rollupOptions: {
+    rolldownOptions: {
       external: (id) =>
         external.some((name) => id === name || id.startsWith(`${name}/`)),
     },
