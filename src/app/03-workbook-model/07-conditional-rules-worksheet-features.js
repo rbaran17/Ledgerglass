@@ -180,13 +180,17 @@ function resolveFilteredRowContext(workbook, options = {}) {
           lastCol > sheet.colCount
         )
           throw issue("#REF!");
-        return {
+        const referencedRange = {
           sheet: sheet,
           firstRow: firstRow,
           lastRow: lastRow,
           firstCol: firstCol,
           lastCol: lastCol,
         };
+        // A whole column or row is scanned over the cells that are in use.
+        return (
+          context.clampOpenRange?.(sheet, referencedRange) ?? referencedRange
+        );
       };
     if (functionName === "FORMULATEXT" || functionName === "ISFORMULA") {
       if (args.length !== 1) return issue("#VALUE!");

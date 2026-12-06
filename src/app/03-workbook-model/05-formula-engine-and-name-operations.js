@@ -56,6 +56,7 @@ import {
   notOwnedLookupSentinel,
   evaluateSpecialistFunction,
   evaluateLookupFunction,
+  openRangeMatrices,
   evaluateRegressionFunction,
   evaluateLogicalFunction,
   notModernFunctionSentinel,
@@ -909,12 +910,32 @@ function createWorkbookFormulaEngine(
               ? (retrieve(args[1]) ?? 0)
               : (primaryValue ?? 0);
         }
+        if (
+          (functionName === "ROW" ||
+            functionName === "ROWS" ||
+            functionName === "COLUMN" ||
+            functionName === "COLUMNS") &&
+          args.length === 1 &&
+          args[0] &&
+          typeof args[0] == "object" &&
+          "ref" in args[0]
+        )
+          // Only the shape of the reference matters, so its cells are not read
+          // (ROWS(A:A) in column A is not circular).
+          return distribution(functionName, args);
         const resolvedArgs = args.map(retrieve),
           numericArgs = resolvedArgs
             .flatMap(flattenNestedValues)
             .filter((entry) => typeof entry == "number");
         if (
-          resolvedArgs.flatMap(flattenNestedValues).length > 1e5 ||
+          resolvedArgs.reduce(
+            (cellTotal, resolvedArg) =>
+              cellTotal +
+              (openRangeMatrices.has(resolvedArg)
+                ? 0
+                : flattenNestedValues(resolvedArg).length),
+            0,
+          ) > 1e5 ||
           ([
             "REPT",
             "BASE",
@@ -1238,32 +1259,36 @@ function createWorkbookFormulaEngine(
                 ? lookupValue.toLowerCase()
                 : lookupValue;
           if (
-            (typeof normalizedLookup != "number" &&
-              typeof normalizedLookup != "string") ||
-            normalizedValues.some(
-              (normalizedValue) =>
-                typeof normalizedValue != typeof normalizedLookup,
-            )
+            typeof normalizedLookup != "number" &&
+            typeof normalizedLookup != "string"
           )
             return issue("#VALUE!");
-          const sortedValues = normalizedValues;
+          // As in Excel, entries of another type (and blanks) are skipped, so a
+          // lookup over a whole column with empty cells still finds its place.
+          const candidateIndexes = [];
+          normalizedValues.forEach((normalizedValue, valueIndex) => {
+            typeof normalizedValue == typeof normalizedLookup &&
+              candidateIndexes.push(valueIndex);
+          });
           if (
-            sortedValues.some(
-              (sortedValue, valueIndex) =>
-                valueIndex > 0 &&
+            candidateIndexes.some(
+              (candidateIndex, candidatePosition) =>
+                candidatePosition > 0 &&
                 (matchType === 1
-                  ? sortedValue < sortedValues[valueIndex - 1]
-                  : sortedValue > sortedValues[valueIndex - 1]),
+                  ? normalizedValues[candidateIndex] <
+                    normalizedValues[candidateIndexes[candidatePosition - 1]]
+                  : normalizedValues[candidateIndex] >
+                    normalizedValues[candidateIndexes[candidatePosition - 1]]),
             )
           )
             return issue("#VALUE!");
           let lastMatchIndex = -1;
           return (
-            sortedValues.forEach((sortedValue, valueIndex) => {
+            candidateIndexes.forEach((candidateIndex) => {
               (matchType === 1
-                ? sortedValue <= normalizedLookup
-                : sortedValue >= normalizedLookup) &&
-                (lastMatchIndex = valueIndex);
+                ? normalizedValues[candidateIndex] <= normalizedLookup
+                : normalizedValues[candidateIndex] >= normalizedLookup) &&
+                (lastMatchIndex = candidateIndex);
             }),
             lastMatchIndex < 0 ? issue("#N/A") : lastMatchIndex + 1
           );
