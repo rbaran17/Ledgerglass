@@ -5667,6 +5667,70 @@ body:has(> #root > .lg-app) {
   background: #e8e8e8;
   margin: 4px;
 }
+/* Dropdown menus on ribbon commands. The wrapper takes no box of its own, so the button is laid
+   out exactly as a plain command; the menu is fixed so the ribbon body does not clip it. */
+.xl-ribbon .xl-command-menu-control {
+  display: contents;
+}
+.xl-ribbon .xl-command-menu {
+  position: fixed;
+  z-index: 160;
+  min-width: 190px;
+  max-width: 300px;
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid #c8c8c8;
+  border-radius: 6px;
+  box-shadow: 0 6px 20px #14234b33;
+  color: #1f2430;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.xl-ribbon .xl-command-menu button {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+.xl-ribbon .xl-command-menu button:hover,
+.xl-ribbon .xl-command-menu button:focus-visible {
+  background: #efecfb;
+  outline: 2px solid var(--lg-accent, #5842cf);
+  outline-offset: -2px;
+}
+.xl-ribbon .xl-command-menu button[aria-disabled="true"] {
+  color: #6b7280;
+  cursor: default;
+}
+.xl-ribbon .xl-command-menu button[aria-disabled="true"]:hover {
+  background: transparent;
+  outline: 0;
+}
+.xl-ribbon .xl-command-menu button small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #875222;
+}
+.xl-ribbon .xl-command-menu-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: #e3e5ec;
+}
+@media print {
+  .xl-ribbon .xl-command-menu {
+    display: none;
+  }
+}
 .xl-ribbon .xl-color-palette {
   position: fixed;
   z-index: 160;

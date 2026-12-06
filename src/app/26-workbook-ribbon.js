@@ -147,6 +147,43 @@ function WorkbookRibbon(props) {
       );
     }, []));
   const isDisabled = props.readOnly || props.busy,
+    // Dropdown menus: an item that changes the sheet in one step, or one that opens the dialog.
+    lockedReason = props.busy
+      ? text("Wait for the current workbook operation to finish.")
+      : props.readOnly
+        ? text("This workbook is read-only.")
+        : undefined,
+    quickItem = (label, commandName) => ({
+      label: text(label),
+      run: () => props.onQuick(commandName),
+      reason: lockedReason,
+    }),
+    dialogItem = (label, mode) => ({
+      label: text(label),
+      run: () => props.onTool(mode),
+    }),
+    menuSeparator = { separator: true },
+    insertRowMenu = [
+      quickItem("Insert rows above", "insertRowAbove"),
+      quickItem("Insert rows below", "insertRowBelow"),
+      menuSeparator,
+      dialogItem("Insert, delete or move rows…", "insertRow"),
+    ],
+    insertColumnMenu = [
+      quickItem("Insert columns left", "insertColumnLeft"),
+      quickItem("Insert columns right", "insertColumnRight"),
+      menuSeparator,
+      dialogItem("Insert, delete or move columns…", "insertColumn"),
+    ],
+    hideUnhideMenu = [
+      quickItem("Hide selected rows", "hideRows"),
+      quickItem("Hide selected columns", "hideColumns"),
+      menuSeparator,
+      quickItem("Unhide all rows", "unhideRows"),
+      quickItem("Unhide all columns", "unhideColumns"),
+      menuSeparator,
+      dialogItem("Choose what to unhide…", "viewSettings"),
+    ],
     effectiveCellStyle = resolveEffectiveCellStyle(props.cell?.style),
     applyStyle = (style) => props.onFormat({ style: style }),
     applyFormat = (format) =>
@@ -541,7 +578,12 @@ function WorkbookRibbon(props) {
                     i.jsx(RibbonCommandButton, {
                       icon: i.jsx(Grid2x2, {}),
                       label: text("Merge & Center"),
-                      onClick: () => props.onTool("merge"),
+                      menu: [
+                        quickItem("Merge cells", "merge"),
+                        quickItem("Unmerge cells", "unmerge"),
+                        menuSeparator,
+                        dialogItem("Preview merge…", "merge"),
+                      ],
                       disabled: isDisabled,
                     }),
                   ],
@@ -656,14 +698,14 @@ function WorkbookRibbon(props) {
                       i.jsx(RibbonCommandButton, {
                         icon: i.jsx(Rows3, {}),
                         label: text("Insert Row"),
-                        onClick: props.onAddRow,
+                        menu: insertRowMenu,
                         disabled: isDisabled,
                         className: "xl-green-icon",
                       }),
                       i.jsx(RibbonCommandButton, {
                         icon: i.jsx(Table2, {}),
                         label: text("Insert Column"),
-                        onClick: props.onAddColumn,
+                        menu: insertColumnMenu,
                         disabled: isDisabled,
                         className: "xl-green-icon",
                       }),
@@ -705,7 +747,7 @@ function WorkbookRibbon(props) {
                       i.jsx(RibbonCommandButton, {
                         icon: i.jsx(Rows3, {}),
                         label: text("Hide & Unhide"),
-                        onClick: () => props.onTool("viewSettings"),
+                        menu: hideUnhideMenu,
                         title: text(
                           "Hide or restore selected rows and columns",
                         ),
@@ -865,14 +907,14 @@ function WorkbookRibbon(props) {
                       icon: i.jsx(Rows3, {}),
                       label: text("Insert Row"),
                       large: true,
-                      onClick: props.onAddRow,
+                      menu: insertRowMenu,
                       disabled: isDisabled,
                     }),
                     i.jsx(RibbonCommandButton, {
                       icon: i.jsx(Table2, {}),
                       label: text("Insert Column"),
                       large: true,
-                      onClick: props.onAddColumn,
+                      menu: insertColumnMenu,
                       disabled: isDisabled,
                     }),
                   ],
@@ -910,28 +952,53 @@ function WorkbookRibbon(props) {
                       icon: i.jsx(Sheet, {}),
                       label: text("Margins"),
                       large: true,
-                      onClick: () => props.onTool("margins"),
+                      menu: [
+                        quickItem("Normal", "marginsNormal"),
+                        quickItem("Wide", "marginsWide"),
+                        quickItem("Narrow", "marginsNarrow"),
+                        menuSeparator,
+                        dialogItem("Custom margins…", "margins"),
+                      ],
                       disabled: false,
                     }),
                     i.jsx(RibbonCommandButton, {
                       icon: i.jsx(Rows3, {}),
                       label: text("Orientation"),
                       large: true,
-                      onClick: () => props.onTool("orientation"),
+                      menu: [
+                        quickItem("Portrait", "orientationPortrait"),
+                        quickItem("Landscape", "orientationLandscape"),
+                        menuSeparator,
+                        dialogItem("Page setup…", "orientation"),
+                      ],
                       disabled: false,
                     }),
                     i.jsx(RibbonCommandButton, {
                       icon: i.jsx(Square, {}),
                       label: text("Size"),
                       large: true,
-                      onClick: () => props.onTool("size"),
+                      menu: [
+                        quickItem("Letter", "paperLetter"),
+                        quickItem("A4", "paperA4"),
+                        quickItem("Legal", "paperLegal"),
+                        menuSeparator,
+                        dialogItem("Page setup…", "size"),
+                      ],
                       disabled: false,
                     }),
                     i.jsx(RibbonCommandButton, {
                       icon: i.jsx(Grid2x2, {}),
                       label: text("Print Area"),
                       large: true,
-                      onClick: () => props.onTool("printArea"),
+                      menu: [
+                        quickItem(
+                          "Set print area to selection",
+                          "printAreaSelection",
+                        ),
+                        quickItem("Clear print area", "printAreaClear"),
+                        menuSeparator,
+                        dialogItem("Page setup…", "printArea"),
+                      ],
                       disabled: false,
                     }),
                   ],
@@ -1418,7 +1485,12 @@ function WorkbookRibbon(props) {
                       icon: i.jsx(Rows3, {}),
                       label: text("Group & Outline"),
                       large: true,
-                      onClick: () => props.onTool("outlines"),
+                      menu: [
+                        quickItem("Group selected rows", "groupRows"),
+                        quickItem("Group selected columns", "groupColumns"),
+                        menuSeparator,
+                        dialogItem("Outline levels and groups…", "outlines"),
+                      ],
                     }),
                   ],
                 }),
@@ -1686,7 +1758,12 @@ function WorkbookRibbon(props) {
                     i.jsx(RibbonCommandButton, {
                       icon: i.jsx(Grid2x2, {}),
                       label: text("Split"),
-                      onClick: () => props.onTool("viewSettings"),
+                      menu: [
+                        quickItem("Split into four panes", "splitFour"),
+                        quickItem("Split top and bottom", "splitHorizontal"),
+                        quickItem("Split left and right", "splitVertical"),
+                        quickItem("Remove split", "removeSplit"),
+                      ],
                       title: text(
                         "Split the worksheet into two or four scrolling panes",
                       ),
@@ -1705,7 +1782,15 @@ function WorkbookRibbon(props) {
                       icon: i.jsx(Grid2x2, {}),
                       label: text("Freeze Panes"),
                       large: true,
-                      onClick: () => props.onTool("viewSettings"),
+                      menu: [
+                        quickItem(
+                          "Freeze at selected cell",
+                          "freezeAtSelection",
+                        ),
+                        quickItem("Freeze top row", "freezeTopRow"),
+                        quickItem("Freeze first column", "freezeFirstColumn"),
+                        quickItem("Unfreeze panes", "unfreeze"),
+                      ],
                       title: text(
                         "Freeze rows and columns above and to the left of the selected cell",
                       ),
@@ -1723,7 +1808,7 @@ function WorkbookRibbon(props) {
                       icon: i.jsx(Rows3, {}),
                       label: text("Hide & Unhide"),
                       large: true,
-                      onClick: () => props.onTool("viewSettings"),
+                      menu: hideUnhideMenu,
                       title: text("Hide or restore selected rows and columns"),
                     }),
                   ],
