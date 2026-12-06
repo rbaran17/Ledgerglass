@@ -261,7 +261,8 @@ function translatePcre(pattern, caseInsensitive) {
           let name = pattern.slice(index + 2, close),
             negate = false;
           if (name.startsWith("^")) { negate = true; name = name.slice(1); }
-          if (!(name in posixClasses) || negate)
+          // Own entries only, so that an inherited name such as "constructor" is not a class.
+          if (!Object.hasOwn(posixClasses, name) || negate)
             throw Error(`POSIX class [:${negate ? "^" : ""}${name}:] is not supported.`);
           source += posixClasses[name];
           index = close + 2;
@@ -503,7 +504,13 @@ function buildAggregator(functionArg, ctx, helpers) {
     if (isBuiltin && name === "PERCENTOF") {
       const ratio = percentOfValues(column, allColumn);
       result = Number.isNaN(ratio) ? ctx.issue("#DIV/0!") : ratio;
-    } else if (isBuiltin && natives[name] && !flattenNestedValues(column).some(ctx.isIssue))
+    } else if (
+      isBuiltin &&
+      // Own entries only: the name comes from the formula, and a plain lookup would also find
+      // what every object inherits, such as "constructor".
+      Object.hasOwn(natives, name) &&
+      !flattenNestedValues(column).some(ctx.isIssue)
+    )
       result = natives[name](column);
     else result = ctx.callFunction(functionArg, [column.map((cell) => [cell])]);
     if (Array.isArray(result)) {

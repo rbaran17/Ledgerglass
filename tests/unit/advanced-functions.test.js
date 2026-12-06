@@ -825,3 +825,21 @@ describe("INFO and PHONETIC", () => {
     expect(value("B2")).toBe("ledgerglass7");
   });
 });
+
+describe("names that every object inherits are not treated as table entries", () => {
+  const valueOf = (formula) => {
+    const workbook = createBlankWorkbook("Inherited names");
+    workbook.sheets[0].cells.A1 = { raw: formula };
+    return getWorkbookCalculation(workbook).calculator.getTypedValue(
+      workbook.sheets[0].id,
+      "A1",
+    ).value;
+  };
+
+  test("a POSIX class named after an inherited property is refused", () => {
+    for (const name of ["constructor", "toString", "hasOwnProperty", "__proto__"])
+      expect(valueOf(`=REGEXTEST("abc","[[:${name}:]]")`)).toBe("#VALUE!");
+    // A real class still works.
+    expect(valueOf('=REGEXTEST("abc","^[[:alpha:]]+$")')).toBe(true);
+  });
+});
