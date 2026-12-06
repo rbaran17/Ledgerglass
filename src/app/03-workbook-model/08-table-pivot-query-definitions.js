@@ -92,7 +92,11 @@ function serializePrintDefinedNames(sheets) {
   });
   return printNameXml;
 }
-function serializeDefinedNames(workbookXml, workbookInput) {
+function serializeDefinedNames(
+  workbookXml,
+  workbookInput,
+  toStoredFormulaText = (formulaText) => formulaText,
+) {
   const names = validateDefinedName(workbookInput.definedNames, workbookInput);
   oP(names);
   const { builtinXml } = aP(workbookXml);
@@ -110,7 +114,7 @@ function serializeDefinedNames(workbookXml, workbookInput) {
           (sheet) => sheet.id === definedName.scopeSheetId,
         )
       : undefined;
-    builtinNameXml += `<definedName name="${validateXmlSafeName(definedName.name, true)}"${scopeSheetIndex !== undefined ? ` localSheetId="${scopeSheetIndex}"` : ""}${definedName.comment !== undefined ? ` comment="${validateXmlSafeName(definedName.comment, true)}"` : ""}>${validateXmlSafeName(definedName.refersTo.slice(1))}</definedName>`;
+    builtinNameXml += `<definedName name="${validateXmlSafeName(definedName.name, true)}"${scopeSheetIndex !== undefined ? ` localSheetId="${scopeSheetIndex}"` : ""}${definedName.comment !== undefined ? ` comment="${validateXmlSafeName(definedName.comment, true)}"` : ""}>${validateXmlSafeName(toStoredFormulaText(definedName.refersTo.slice(1)))}</definedName>`;
   }
   return insertDefinedNamesIntoWorkbookXml(workbookXml, builtinNameXml);
 }

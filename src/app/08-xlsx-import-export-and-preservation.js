@@ -101,8 +101,7 @@ import {
   findArrayFormulaCells,
   maxOutlinedRows,
   readDynamicArrayIndexes,
-  toDynamicArrayFormulaText,
-  toSpillReferenceFormulaText,
+  toExcelFormulaText,
 } from "./06d-xlsx-outline-drawing-and-array-parts.js";
 
 import {
@@ -350,7 +349,7 @@ function serializeDataValidationRule(validationRule) {
       validationRule.kind === "list"
         ? [JSON.stringify(validationRule.list.join(","))]
         : validationRule.kind === "custom"
-          ? [validationRule.formula.slice(1)]
+          ? [toExcelFormulaText(validationRule.formula.slice(1))]
           : [
               validationRule.min,
               ...(["between", "notBetween"].includes(validationRule.operator)
@@ -395,7 +394,7 @@ function serializeConditionalFormatRules(conditionalFormat, priority) {
     buildExpressionRule = (formulaText) => ({
       type: "expression",
       priority: priority,
-      formulae: [formulaText.replace(/^=/, "")],
+      formulae: [toExcelFormulaText(formulaText.replace(/^=/, ""))],
       style: dxfStyle,
     });
   if (conditionalFormat.kind === "formula") {
@@ -2136,7 +2135,7 @@ async function exportWorkbookToXlsx(workbook) {
           // A dynamic array: the formula with a spill range, and the spilled values in the cells
           // it fills, which is how Excel stores one.
           worksheetCell.value = {
-            formula: toDynamicArrayFormulaText(cell.raw.slice(1)),
+            formula: toExcelFormulaText(cell.raw.slice(1)),
             shareType: "array",
             ref: spillRange,
             ...(exportedCellValue !== undefined
@@ -2174,7 +2173,7 @@ async function exportWorkbookToXlsx(workbook) {
         } else {
           spillRange && plainArrayFormulas.push(`${sheet.name}!${cellAddress}`);
           worksheetCell.value = {
-            formula: toSpillReferenceFormulaText(cell.raw.slice(1)),
+            formula: toExcelFormulaText(cell.raw.slice(1)),
             ...(exportedCellValue !== undefined
               ? { result: exportedCellValue }
               : {}),
@@ -2266,6 +2265,7 @@ async function exportWorkbookToXlsx(workbook) {
       serializeDefinedNames(
         strFromU8(packageEntries["xl/workbook.xml"]),
         workbookInput,
+        toExcelFormulaText,
       ),
       workbookInput,
     ),

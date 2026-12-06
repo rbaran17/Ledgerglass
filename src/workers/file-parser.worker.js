@@ -204,7 +204,7 @@ import {
   markImportedExtendedParts,
   findArrayFormulaCells,
   fromDynamicArrayFormulaText,
-  fromSpillReferenceFormulaText,
+  fromExcelFormulaText,
   importOutlineGroups,
   importSheetDrawingObjects,
   readDynamicArrayIndexes,
@@ -2304,7 +2304,11 @@ function buildDataValidationRule(validation) {
     )?.[0];
   if (!kind || (!operatorName && !["list", "custom"].includes(kind)))
     return null;
-  let formulae = validation.formulae ?? [],
+  let formulae = (validation.formulae ?? []).map((formulaItem) =>
+      typeof formulaItem == "string"
+        ? fromExcelFormulaText(formulaItem)
+        : formulaItem,
+    ),
     toNumericValue = (operand) =>
       operand instanceof Date
         ? (operand.getTime() - Date.UTC(1899, 11, 30)) / 864e5
@@ -2623,7 +2627,19 @@ function convertWorksheetFeatures(
     if (!appliedRanges.length)
       throw Error("A conditional formatting rule requires an applied range.");
     let rangeAddress = parseRangeAddress(appliedRanges[0]);
-    for (let rule of conditionalFormatting.rules) {
+    for (let storedRule of conditionalFormatting.rules) {
+      let rule = storedRule.formulae?.some(
+        (formulaItem) => typeof formulaItem == "string",
+      )
+        ? {
+            ...storedRule,
+            formulae: storedRule.formulae.map((formulaItem) =>
+              typeof formulaItem == "string"
+                ? fromExcelFormulaText(formulaItem)
+                : formulaItem,
+            ),
+          }
+        : storedRule;
       if (
         !Number.isSafeInteger(rule.priority) ||
         rule.priority < 1 ||
@@ -4084,7 +4100,12 @@ function parseXlsxWorkbookPackage(bytes, parsedPackage) {
             if (entry.name === "xl/workbook.xml") {
               parsedPackage.calculation = parseCalculationProperties(xmlText);
               let definedNamesResult = aP(xmlText);
-              ((parsedPackage.names = definedNamesResult.names),
+              ((parsedPackage.names = definedNamesResult.names.map(
+                (definedName) => ({
+                  ...definedName,
+                  refersTo: `=${fromExcelFormulaText(definedName.refersTo.slice(1))}`,
+                }),
+              )),
                 (parsedPackage.nameWarnings = definedNamesResult.warnings),
                 (parsedPackage.builtinNameXml = definedNamesResult.builtinXml));
             }
@@ -4838,10 +4859,13 @@ async function importWorkbookFile(file) {
           }
         }
       }
+      // Excel stores future functions as `_xlfn.NAME(`, LET and LAMBDA names as `_xlpm.name` and
+      // a spill reference as `_xlfn.ANCHORARRAY(A1)`; the application keeps the text as typed.
       for (let formulaRecord of Object.values(cells))
         typeof formulaRecord.raw == "string" &&
-          formulaRecord.raw.includes("ANCHORARRAY") &&
-          (formulaRecord.raw = `=${fromSpillReferenceFormulaText(formulaRecord.raw.slice(1))}`);
+          formulaRecord.raw.startsWith("=") &&
+          !formulaRecord.literal &&
+          (formulaRecord.raw = `=${fromExcelFormulaText(formulaRecord.raw.slice(1))}`);
       for (let anchor of dynamicAnchors) {
         let anchorCell = cells[anchor.address];
         if (

@@ -25,6 +25,10 @@ import {
   defaultRowHeightOf,
   parseRangeAddress,
 } from "./03-workbook-model.js";
+import {
+  fromFutureFunctionFormulaText,
+  toFutureFunctionFormulaText,
+} from "./06e-xlsx-future-function-names.js";
 
 const relationshipsNamespace =
   "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -510,72 +514,6 @@ function subtractIntervals(intervals, ranges) {
 const dynamicArrayMetadataXml =
   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes><futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>';
 
-/** Functions Excel stores with a `_xlfn.` prefix (and, for two of them, `_xlws.`). */
-const futureFunctions = new Map([
-  ["SORT", "_xlfn._xlws."],
-  ["FILTER", "_xlfn._xlws."],
-  ...[
-    "UNIQUE",
-    "SORTBY",
-    "SEQUENCE",
-    "RANDARRAY",
-    "XLOOKUP",
-    "XMATCH",
-    "TEXTSPLIT",
-    "TEXTBEFORE",
-    "TEXTAFTER",
-    "VSTACK",
-    "HSTACK",
-    "TOCOL",
-    "TOROW",
-    "WRAPCOLS",
-    "WRAPROWS",
-    "TAKE",
-    "DROP",
-    "EXPAND",
-    "CHOOSECOLS",
-    "CHOOSEROWS",
-    "ARRAYTOTEXT",
-    "VALUETOTEXT",
-    "IFS",
-    "SWITCH",
-    "MAXIFS",
-    "MINIFS",
-    "CONCAT",
-    "TEXTJOIN",
-    "IFNA",
-    "XOR",
-    "DAYS",
-    "ISOWEEKNUM",
-    "NUMBERVALUE",
-    "UNICHAR",
-    "UNICODE",
-    "ISFORMULA",
-    "SHEET",
-    "SHEETS",
-    "FORMULATEXT",
-    "CEILING.MATH",
-    "FLOOR.MATH",
-    "STDEV.S",
-    "STDEV.P",
-    "VAR.S",
-    "VAR.P",
-    "RANK.EQ",
-    "RANK.AVG",
-    "PERCENTILE.INC",
-    "PERCENTILE.EXC",
-    "QUARTILE.INC",
-    "QUARTILE.EXC",
-    "MODE.SNGL",
-    "NORM.DIST",
-    "NORM.INV",
-    "NORM.S.DIST",
-    "NORM.S.INV",
-    "T.DIST",
-    "T.INV",
-    "CONCAT",
-  ].map((name) => [name, "_xlfn."]),
-]);
 const lambdaFunctionPattern =
   /(?:^|[^A-Za-z0-9_.])(?:_xlfn\.)?(?:LET|LAMBDA|MAP|REDUCE|SCAN|BYROW|BYCOL|MAKEARRAY|ISOMITTED)\s*\(/i;
 
@@ -611,27 +549,22 @@ const fromSpillReferenceFormulaText = (formulaText) =>
     code.replace(/_xlfn\.ANCHORARRAY\(\s*([^()]+?)\s*\)/gi, "$1#"),
   );
 
-/** Formula text as Excel stores a dynamic-array formula (future-function prefixes, `A1#`). */
-function toDynamicArrayFormulaText(formulaText) {
-  return toSpillReferenceFormulaText(
-    mapOutsideQuotes(formulaText, (code) =>
-      code.replace(
-        /(?<![A-Za-z0-9_.])([A-Za-z][A-Za-z0-9.]*)(?=\s*\()/g,
-        (match, name) => {
-          const prefix = futureFunctions.get(name.toUpperCase());
-          return prefix ? `${prefix}${name.toUpperCase()}` : match;
-        },
-      ),
-    ),
-  );
-}
+/**
+ * Formula text (without the leading `=`) as Excel stores any formula: future-function prefixes
+ * (`_xlfn.`, `_xlfn._xlws.`), `_xlpm.` on LET and LAMBDA names, and `A1#` as ANCHORARRAY.
+ */
+const toExcelFormulaText = (formulaText) =>
+  toSpillReferenceFormulaText(toFutureFunctionFormulaText(formulaText));
+
+/** The reverse of `toExcelFormulaText`: formula text as the application stores it. */
+const fromExcelFormulaText = (formulaText) =>
+  fromFutureFunctionFormulaText(fromSpillReferenceFormulaText(formulaText));
+
+/** Formula text as Excel stores a dynamic-array formula. */
+const toDynamicArrayFormulaText = toExcelFormulaText;
 
 /** Formula text as the application stores it, from an Excel dynamic-array formula. */
-function fromDynamicArrayFormulaText(formulaText) {
-  return mapOutsideQuotes(fromSpillReferenceFormulaText(formulaText), (code) =>
-    code.replace(/\b_xlfn\.(?:_xlws\.)?/gi, "").replace(/\b_xlws\./gi, ""),
-  );
-}
+const fromDynamicArrayFormulaText = fromExcelFormulaText;
 
 /** Finds every `<f t="array">` cell of a worksheet part. */
 function findArrayFormulaCells(sheetXml) {
@@ -2119,6 +2052,7 @@ export {
   describeOutline,
   findArrayFormulaCells,
   fromDynamicArrayFormulaText,
+  fromExcelFormulaText,
   fromSpillReferenceFormulaText,
   importOutlineGroups,
   importSheetDrawingObjects,
@@ -2128,6 +2062,7 @@ export {
   spillChildAddresses,
   subtractIntervals,
   toDynamicArrayFormulaText,
+  toExcelFormulaText,
   canWriteDynamicArrayFormula,
   toSpillReferenceFormulaText,
 };
