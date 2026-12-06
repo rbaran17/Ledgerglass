@@ -596,7 +596,9 @@ describe("performance", () => {
     expect(calculator.getTypedValue(sheetId, "C4").value).toBe(4996);
     expect(calculator.getTypedValue(sheetId, "C2").value).toBe(2);
     expect(calculator.getTypedValue(sheetId, "C3").value).toBe(3);
-    expect(elapsed).toBeLessThan(1000);
+    // About 0.5 s on a quiet machine. The bound is loose on purpose: it is there to catch work
+    // that grows with the million addresses of a column, not to time the machine it runs on.
+    expect(elapsed).toBeLessThan(5000);
   });
 
   test("an edit recalculates incrementally and quickly", () => {
@@ -617,6 +619,8 @@ describe("performance", () => {
     expect(calculator.getTypedValue(workbook.sheets[0].id, "C200").value).toBe(
       12502501,
     );
-    expect(elapsed).toBeLessThan(1000);
+    // About 0.5 s on a quiet machine. The bound is loose on purpose: it is there to catch work
+    // that grows with the million addresses of a column, not to time the machine it runs on.
+    expect(elapsed).toBeLessThan(5000);
   });
 });
