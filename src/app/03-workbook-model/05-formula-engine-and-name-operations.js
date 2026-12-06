@@ -529,6 +529,16 @@ function matchCriteriaValue(cellValue, criterion) {
             ? comparableValue >= comparableOperand
             : comparableValue === comparableOperand;
 }
+const elementwiseFunctionNames = new Set([
+  "LEFT", "RIGHT", "MID", "LEN", "TRIM", "CLEAN", "UPPER", "LOWER", "PROPER",
+  "FIND", "SEARCH", "SUBSTITUTE", "REPLACE", "VALUE", "EXACT", "REPT", "CODE",
+  "CHAR", "UNICODE", "UNICHAR", "TEXT", "ISNUMBER", "ISTEXT", "ISNONTEXT",
+  "ISLOGICAL", "ISERROR", "ISERR", "ISNA", "ISEVEN", "ISODD", "NOT", "ABS",
+  "SQRT", "INT", "SIGN", "EXP", "LN", "LOG", "LOG10", "MOD", "POWER", "ROUND",
+  "ROUNDUP", "ROUNDDOWN", "TRUNC", "MROUND", "CEILING", "FLOOR", "YEAR",
+  "MONTH", "DAY", "WEEKDAY", "HOUR", "MINUTE", "SECOND", "DATEVALUE",
+  "TIMEVALUE",
+]);
 function createWorkbookFormulaEngine(
   engine,
   referenceFunctionEvaluator,
@@ -537,7 +547,22 @@ function createWorkbookFormulaEngine(
   report,
   criterionFormula,
 ) {
-  const originalApplyInfix = engine.utils._applyInfix.bind(engine.utils);
+  const originalApplyInfix = engine.utils._applyInfix.bind(engine.utils),
+    baseApplyPrefix = engine.utils._applyPrefix.bind(engine.utils),
+    // The stock parser returns the operand untouched when the signs cancel,
+    // so --TRUE and --"3" stayed TRUE and "3". Negate once per "-" instead,
+    // so every minus coerces its operand to a number as Excel does.
+    originalApplyPrefix = (prefixes, operand, isArray) =>
+      !prefixes.includes("-")
+        ? baseApplyPrefix(prefixes, operand, isArray)
+        : prefixes.reduce(
+        (current, prefix) =>
+          prefix === "-"
+            ? baseApplyPrefix(["-"], current, isArray)
+            : current,
+        operand,
+      ),
+    originalApplyPostfix = engine.utils._applyPostfix.bind(engine.utils);
   ((engine.utils._applyInfix = (leftOperand, operator, rightOperand) => {
     const applyScalarInfix = (val, rightValue) => (
       ["=", "<>", "<", ">", "<=", ">="].includes(operator) &&
@@ -586,6 +611,25 @@ function createWorkbookFormulaEngine(
             ),
           );
   }),
+    // The stock parser applies unary +/- and postfix % to a whole array by
+    // taking its first element only (or failing), so --(range="x") collapsed
+    // to a scalar. Apply them element by element instead; scalars are untouched.
+    (engine.utils._applyPrefix = (prefixes, operand, isArray) =>
+      Array.isArray(operand)
+        ? operand.map((row) =>
+            Array.isArray(row)
+              ? row.map((cell) => originalApplyPrefix(prefixes, cell, false))
+              : originalApplyPrefix(prefixes, row, false),
+          )
+        : originalApplyPrefix(prefixes, operand, isArray)),
+    (engine.utils._applyPostfix = (operand, isArray, postfix) =>
+      Array.isArray(operand)
+        ? operand.map((row) =>
+            Array.isArray(row)
+              ? row.map((cell) => originalApplyPostfix(cell, false, postfix))
+              : originalApplyPostfix(row, false, postfix),
+          )
+        : originalApplyPostfix(operand, isArray, postfix)),
     (engine.checkFormulaResult = (reference, allowArrayResult) => {
       const retrievedValue = engine.retrieveRef(reference);
       return isFormulaError(retrievedValue)
@@ -642,6 +686,18 @@ function createWorkbookFormulaEngine(
             ? issue("#NUM!")
             : lowerBound +
                 Math.floor(Math.random() * (upperBound - lowerBound + 1));
+        }
+        if (elementwiseFunctionNames.has(functionName)) {
+          // Functions that take one value per argument apply to each element
+          // when handed an array (LEFT(A2:A6,1), MONTH(D2:D6), ISNUMBER(...)).
+          const elementArgs = args.map(retrieve);
+          if (elementArgs.some(Array.isArray))
+            return broadcastOverArrays(
+              elementArgs,
+              (elementValues) =>
+                engine._callFunction(functionName, elementValues),
+              issue,
+            );
         }
         const additionalResult = evaluateAdditionalFunction(
           functionName,
