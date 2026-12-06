@@ -1573,7 +1573,8 @@ const calculationBudgetDefaults = Object.freeze({
  * (about ten cell reads per stored cell), capped; the default time budget grows by
  * `timeMsPerInputMiB` per MiB of input beyond `inputBytes`; the number of dependency edges one
  * calculation may record (`dependencyEdges` below that size) is one per `inputBytesPerDependencyEdge`
- * bytes of input (about two per stored cell).
+ * bytes of input (about two per stored cell). The result a worker hands back is allowed more than the
+ * working data: see `resolveCalculationResultBudgetBytes`.
  */
 const calculationBudgetScaling = Object.freeze({
   inputBytes: 8 * 1024 * 1024,
@@ -1585,6 +1586,8 @@ const calculationBudgetScaling = Object.freeze({
   timeMsPerInputMiB: 500,
   dependencyEdges: 2e5,
   inputBytesPerDependencyEdge: 80,
+  resultBytesPerFormula: 1536,
+  maxScaledResultBytes: 1024 * 1024 * 1024,
 });
 function readMonotonicClockMs() {
   return typeof performance < "u" ? performance.now() : Date.now();
@@ -1778,6 +1781,43 @@ function resolveWorkbookCalculationBudget(workbook, inputBytes) {
         : calculationBudgetScaling.dependencyEdges,
     inputBytes: bytes,
   };
+}
+/**
+ * The size a calculation worker's result may have. A result holds a signature of the inputs (about
+ * as large as the inputs) and one record per formula, so its size follows the number of formulas,
+ * not only the size of the workbook. With a configured memory budget, or a workbook at or below
+ * `calculationBudgetScaling.inputBytes`, this is the memory budget, as before. Otherwise it is the
+ * memory budget plus the signature plus `resultBytesPerFormula` for each formula in the result,
+ * capped at `maxScaledResultBytes`.
+ */
+function resolveCalculationResultBudgetBytes(
+  workbook,
+  calculationBudget,
+  result,
+) {
+  const { memoryBudgetBytes, inputBytes } = calculationBudget;
+  if (
+    workbook.calculation?.memoryBudgetMiB !== undefined ||
+    !Number.isFinite(inputBytes) ||
+    inputBytes <= calculationBudgetScaling.inputBytes
+  )
+    return memoryBudgetBytes;
+  const signatureLength =
+      typeof result?.inputSignature == "string"
+        ? result.inputSignature.length
+        : 0,
+    formulaCount = Array.isArray(result?.report?.cells)
+      ? result.report.cells.length
+      : 0;
+  return Math.max(
+    memoryBudgetBytes,
+    Math.min(
+      calculationBudgetScaling.maxScaledResultBytes,
+      memoryBudgetBytes +
+        2 * signatureLength +
+        formulaCount * calculationBudgetScaling.resultBytesPerFormula,
+    ),
+  );
 }
 function createCalculationBudgetTracker(workbook) {
   let accountedBytes = estimateWorkbookMemoryBytes(
@@ -2629,6 +2669,7 @@ export {
   resolveCalculationBudget,
   adoptPatchedCellMap,
   resolveWorkbookCalculationBudget,
+  resolveCalculationResultBudgetBytes,
   calculationBudgetScaling,
   carryCellMapCaches,
   estimateCellFootprintBytes,

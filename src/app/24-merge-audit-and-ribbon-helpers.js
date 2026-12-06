@@ -4,6 +4,7 @@ import ne from "react";
 import __calculationWorkerSource from "../workers/calculation.worker.js?worker-source";
 import {
   resolveWorkbookCalculationBudget,
+  resolveCalculationResultBudgetBytes,
   isDeepFrozenValue,
   getExtensionCacheEntries,
   estimateValueFootprintBytes,
@@ -783,11 +784,16 @@ class CalculationWorkerSession {
                 );
                 return;
               }
+              const resultBudgetBytes = resolveCalculationResultBudgetBytes(
+                workbook,
+                calculationBudget,
+                workerMessage.result,
+              );
               if (
                 estimateValueFootprintBytes(
                   workerMessage.result,
-                  memoryBudgetBytes,
-                ) > memoryBudgetBytes
+                  resultBudgetBytes,
+                ) > resultBudgetBytes
               ) {
                 settleWithSentinel(
                   "#LIMIT!",

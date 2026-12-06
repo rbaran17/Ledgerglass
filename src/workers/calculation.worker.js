@@ -1,6 +1,7 @@
 import {
   deepFreezeValue,
   estimateValueFootprintBytes,
+  resolveCalculationResultBudgetBytes,
   resolveWorkbookCalculationBudget,
   setExtensionCacheEntries,
 } from "../app/01-schemas-date-functions-and-validation.js";
@@ -94,9 +95,14 @@ function HR() {
           ? refreshCalculationReport(workbook)
           : getWorkbookCalculation(workbook),
         result = GR(workbook, calculation);
+      let resultBudgetBytes = resolveCalculationResultBudgetBytes(
+        workbook,
+        calculationBudget,
+        result,
+      );
       if (
-        estimateValueFootprintBytes(result, memoryBudgetBytes) >
-        memoryBudgetBytes
+        estimateValueFootprintBytes(result, resultBudgetBytes) >
+        resultBudgetBytes
       )
         throw Error(
           "#LIMIT! Calculation result payload exceeds the working-data budget.",

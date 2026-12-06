@@ -264,7 +264,7 @@ export function resolveCalculationBudget(calculation?: {
 }): CalculationBudget;
 ```
 
-Converts calculation settings into `memoryBudgetBytes` and `workBudget`. A missing memory budget means 32 MiB and a missing work budget means 1,000,000 units. The function does not validate its input, so pass normalized settings. The calculator's resource report uses the same values.
+Converts calculation settings into `memoryBudgetBytes` and `workBudget`. A missing memory budget means 32 MiB and a missing work budget means 1,000,000 units. A calculation of a large workbook (more than about 50,000 cells) raises unset budgets in proportion to the workbook; budgets you set are used as given. The function does not validate its input, so pass normalized settings. The calculator's resource report uses the same values.
 
 ```js
 import { resolveCalculationBudget } from "@ledgerglass/workbook";
