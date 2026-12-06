@@ -530,11 +530,11 @@ function parseWorksheetXml(xmlText, partName, partNames, workbookParseState) {
               `Unsupported formula kind at ${currentCell.address} in ${partName}. Convert data-table formulas to reviewed ordinary formulas or values first.`,
             )),
         isWorksheetPart &&
-          ["sheetProtection", "autoFilter", "extLst", "hyperlinks"].includes(
+          ["sheetProtection", "autoFilter", "extLst"].includes(
             startTag.local,
           ) &&
           workbookParseState.warnings.add(
-            `Worksheet ${startTag.local} metadata was detected. Protection, filter criteria, interactive links and unsupported extensions are not preserved as editable Excel features.`,
+            `Worksheet ${startTag.local} metadata was detected. Protection, filter criteria and unsupported extensions are not preserved as editable Excel features.`,
           ),
         elementDepth === 1 &&
           ((partName === "[Content_Types].xml" &&
@@ -612,7 +612,7 @@ function parseWorksheetXml(xmlText, partName, partNames, workbookParseState) {
               `Unsupported external relationship in ${partName}.`,
             ),
             workbookParseState.warnings.add(
-              "External hyperlinks/workbook links were found. No external target is fetched; interactive links and refresh connections are omitted.",
+              "External hyperlinks/workbook links were found. No external target is fetched. Supported web and email links on cells are kept as link addresses; workbook links and refresh connections are omitted.",
             ));
         else {
           const relationshipTarget = resolveRelationshipTarget(
@@ -1498,12 +1498,13 @@ function F$(packageEntries, sha256) {
                 cellRef &&
                 cellType === "inlineStr" &&
                 addFeature("rich text", "flattened", cellRef),
+              openTag.local === "hyperlink" &&
+                addFeature("hyperlink", "editable", readAttribute("ref")),
               [
                 "sheetProtection",
                 "workbookProtection",
                 "autoFilter",
                 "extLst",
-                "hyperlink",
                 "legacyDrawingHF",
                 "webPublishItems",
                 "controls",
@@ -2133,7 +2134,7 @@ function parseDelimitedNumber(raw, delimitedOptions) {
 }
 const maxXlsxExpandedByteLimit = fileImportLimits.maxXlsxExpandedBytes;
 const xlsxExchangeSupportNotice =
-  "XLSX exchange supports cell values, formulas, common formats, supported fonts/strike/alignment/indent/per-edge borders, notes, hidden sheets, column widths, explicit row heights, worksheet default dimensions, bounded hidden rows/columns, frozen rows and columns, basic tables, safe merges, supported validation/conditional-format rules, PNG/JPEG pictures, repeated print titles, full-axis manual print breaks and page setup. XLSX processes at most 100,000 hidden rows per workbook; native JSON keeps larger visibility intervals compactly. Workbook and worksheet-scoped defined names, constant/formula definitions and supported name comments are preserved. Unsupported name attributes are reported; unsafe or malformed definitions stop import/export. Enhanced number formats export supported masks; locale, scaling labels, duration/date-system and accounting alignment fidelity may differ, and enhanced format metadata remains native JSON only. Reusable calculated-column rules are native JSON only; XLSX imports retain supported cell formulas but do not infer rules for future appends. Editable outline groups, threaded discussions and interactive hyperlink metadata remain native-JSON features; XLSX retains only collapsed outline visibility. Native pivot/query refresh definitions, charts/shapes, filters, split panes, default-hidden-row settings, password protection and other unsupported Excel metadata are not preserved. External or executable formulas are converted to literal text on import and export. Keep the original workbook; use native JSON for a lossless application backup.";
+  "XLSX exchange supports cell values, formulas, common formats, supported fonts/strike/alignment/indent/per-edge borders, notes, cell hyperlinks (web, email and worksheet-cell links), hidden sheets, column widths, explicit row heights, worksheet default dimensions, bounded hidden rows/columns, frozen rows and columns, basic tables, safe merges, supported validation/conditional-format rules, PNG/JPEG pictures, repeated print titles, full-axis manual print breaks and page setup. XLSX processes at most 100,000 hidden rows per workbook; native JSON keeps larger visibility intervals compactly. Workbook and worksheet-scoped defined names, constant/formula definitions and supported name comments are preserved. Unsupported name attributes are reported; unsafe or malformed definitions stop import/export. Enhanced number formats export supported masks; locale, scaling labels, duration/date-system and accounting alignment fidelity may differ, and enhanced format metadata remains native JSON only. Reusable calculated-column rules are native JSON only; XLSX imports retain supported cell formulas but do not infer rules for future appends. Editable outline groups, threaded discussions and hyperlink display text remain native-JSON features; XLSX retains only collapsed outline visibility. Native pivot/query refresh definitions, charts/shapes, filters, split panes, default-hidden-row settings, password protection and other unsupported Excel metadata are not preserved. External or executable formulas are converted to literal text on import and export. Keep the original workbook; use native JSON for a lossless application backup.";
 const isExternalActionFormula = (formulaText) =>
   /[\[\]|]/.test(
     stripFormulaStringLiterals(formulaText).replace(/"(?:[^"]|"")*"/g, '""'),
