@@ -1,6 +1,10 @@
 import i from "react/jsx-runtime";
 import ne from "react";
-import { fingerprintCanonicalValue } from "./01-schemas-date-functions-and-validation.js";
+import {
+  fingerprintCanonicalValue,
+  resolveLocalDateTime,
+  dateToSerial,
+} from "./01-schemas-date-functions-and-validation.js";
 import {
   assertWorkbookStructureEditable,
   daxFunctionNames,
@@ -18,6 +22,8 @@ import {
   daxExpressionLimits,
   dataModelLimits,
   columnIndexToLetters,
+  createBlankWorkbook,
+  getWorkbookCalculation,
 } from "./03-workbook-model.js";
 import {
   useWorkbookMessages,
@@ -38,6 +44,149 @@ import {
   caseFoldText,
   buildTypedValueKey,
 } from "./13-consolidation-dialog.js";
+
+/* ---- text, date and FORMAT helpers for the wider DAX subset ---- */
+const daxText = (value) =>
+    value === null
+      ? ""
+      : typeof value == "boolean"
+        ? value
+          ? "TRUE"
+          : "FALSE"
+        : String(value),
+  isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})$/,
+  daysInIsoMonth = (year, month) => {
+    const lastDay = new Date(0);
+    lastDay.setUTCFullYear(year, month, 0);
+    return lastDay.getUTCDate();
+  },
+  formatIsoDate = (year, month, day) =>
+    `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
+  parseIsoDate = (value, functionName) => {
+    const match = typeof value == "string" ? isoDatePattern.exec(value) : null;
+    return match
+      ? { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) }
+      : throwDaxError(
+          "DAX_TYPE",
+          `${functionName} requires a date (YYYY-MM-DD) or BLANK.`,
+        );
+  };
+// Whole months from year/month, staying inside years 1 to 9999.
+function addIsoMonths(year, month, months) {
+  const zeroBased = year * 12 + (month - 1) + months;
+  return { year: Math.floor(zeroBased / 12), month: (zeroBased % 12) + 1 };
+}
+function addIsoDays(isoDate, days) {
+  const { year, month, day } = parseIsoDate(isoDate, "DATEADD"),
+    result = new Date(0);
+  result.setUTCFullYear(year, month - 1, day + days);
+  return result.getUTCFullYear() >= 1 && result.getUTCFullYear() <= 9999
+    ? formatIsoDate(
+        result.getUTCFullYear(),
+        result.getUTCMonth() + 1,
+        result.getUTCDate(),
+      )
+    : undefined;
+}
+/**
+ * Shifts a set of ISO dates by n DAY, MONTH, QUARTER or YEAR intervals. A month
+ * whose every day is in the set moves as a whole month (so a full February
+ * shifted by one month is a full March); other dates move one by one and are
+ * clamped to the end of a shorter month.
+ */
+function shiftIsoDates(dates, count, interval) {
+  const shifted = new Set();
+  if (interval === "DAY") {
+    for (const date of dates) {
+      const moved = addIsoDays(date, count);
+      moved && shifted.add(moved);
+    }
+    return shifted;
+  }
+  const months = count * (interval === "MONTH" ? 1 : interval === "QUARTER" ? 3 : 12),
+    byMonth = new Map();
+  for (const date of dates) {
+    const key = date.slice(0, 7);
+    byMonth.has(key) ? byMonth.get(key).push(date) : byMonth.set(key, [date]);
+  }
+  for (const [key, days] of byMonth) {
+    const [year, month] = key.split("-").map(Number),
+      target = addIsoMonths(year, month, months);
+    if (target.year < 1 || target.year > 9999) continue;
+    const targetLength = daysInIsoMonth(target.year, target.month);
+    if (days.length === daysInIsoMonth(year, month))
+      for (let day = 1; day <= targetLength; day++)
+        shifted.add(formatIsoDate(target.year, target.month, day));
+    else
+      for (const date of days)
+        shifted.add(
+          formatIsoDate(
+            target.year,
+            target.month,
+            Math.min(Number(date.slice(8, 10)), targetLength),
+          ),
+        );
+  }
+  return shifted;
+}
+const daxFormatNames = {
+    "general number": "General",
+    fixed: "0.00",
+    standard: "#,##0.00",
+    percent: "0.00%",
+    currency: "$#,##0.00",
+    scientific: "0.00E+00",
+  },
+  daxFormatCache = new Map();
+/**
+ * FORMAT through the worksheet TEXT function, so both use one formatter. ISO
+ * date strings are treated as dates; the named formats Yes/No, True/False and
+ * On/Off and the common numeric names are translated.
+ */
+function formatDaxValue(workbook, value, pattern) {
+  if (value === null) return "";
+  const lowered = pattern.trim().toLowerCase(),
+    switches = {
+      "yes/no": ["Yes", "No"],
+      "true/false": ["True", "False"],
+      "on/off": ["On", "Off"],
+    }[lowered];
+  if (switches)
+    return typeof value == "string"
+      ? value
+      : (typeof value == "boolean" ? value : value !== 0)
+        ? switches[0]
+        : switches[1];
+  if (typeof value == "boolean") return value ? "TRUE" : "FALSE";
+  const dateSystem = workbook.datePolicy?.dateSystem ?? "1900",
+    isoMatch = typeof value == "string" ? isoDatePattern.exec(value) : null;
+  if (typeof value == "string" && !isoMatch) return value;
+  const cellValue = isoMatch
+      ? dateToSerial(Number(isoMatch[1]), Number(isoMatch[2]), Number(isoMatch[3]), dateSystem)
+      : value,
+    textPattern = daxFormatNames[lowered] ?? pattern,
+    cacheKey = `${dateSystem}|${cellValue}|${textPattern}`;
+  if (daxFormatCache.has(cacheKey)) return daxFormatCache.get(cacheKey);
+  const scratch = createBlankWorkbook("FORMAT");
+  scratch.datePolicy = workbook.datePolicy ?? scratch.datePolicy;
+  const scratchSheet = scratch.sheets[0];
+  scratchSheet.cells.A1 = { raw: cellValue };
+  scratchSheet.cells.B1 = {
+    raw: `=TEXT(A1,"${textPattern.replace(/"/g, '""')}")`,
+  };
+  const formatted = getWorkbookCalculation(scratch).calculator.getTypedValue(
+    scratchSheet.id,
+    "B1",
+  );
+  if (formatted.type !== "text")
+    return throwDaxError(
+      "DAX_ARGUMENT",
+      `FORMAT could not apply the format "${pattern}".`,
+    );
+  daxFormatCache.size > 2e3 && daxFormatCache.clear();
+  daxFormatCache.set(cacheKey, formatted.value);
+  return formatted.value;
+}
 
 function evaluateDaxExpression(dataAccess) {
   const definition = dataAccess.definition,
@@ -96,10 +245,22 @@ function evaluateDaxExpression(dataAccess) {
         walkNode.kind === "table" && findTable(walkNode.name),
         walkNode.kind === "measure" && findMeasure(walkNode.name));
     });
-  const isTableArgument = (argumentNode) =>
+  const tableFunctionNames = [
+      "FILTER",
+      "ALL",
+      "VALUES",
+      "DISTINCT",
+      "ALLEXCEPT",
+      "RELATEDTABLE",
+      "DATESYTD",
+      "SAMEPERIODLASTYEAR",
+      "DATEADD",
+    ],
+    iteratorNames = ["SUMX", "AVERAGEX", "MINX", "MAXX", "COUNTX"],
+    isTableArgument = (argumentNode) =>
       argumentNode.kind === "table" ||
       (argumentNode.kind === "call" &&
-        ["FILTER", "ALL"].includes(argumentNode.name)),
+        tableFunctionNames.includes(argumentNode.name)),
     isNumericLiteralArgument = (candidateNode) =>
       (candidateNode.kind === "literal" &&
         typeof candidateNode.value == "number") ||
@@ -127,6 +288,11 @@ function evaluateDaxExpression(dataAccess) {
           "DISTINCTCOUNT",
           "SELECTEDVALUE",
           "RELATED",
+          "COUNT",
+          "COUNTA",
+          "DATESYTD",
+          "SAMEPERIODLASTYEAR",
+          "DATEADD",
         ].includes(callNode.name) && requireQualifiedArgument(0),
         ["SUM", "AVERAGE", "MIN", "MAX"].includes(callNode.name))
       ) {
@@ -141,13 +307,40 @@ function evaluateDaxExpression(dataAccess) {
           );
       }
       (callNode.name === "TOTALYTD" && requireQualifiedArgument(1),
+        callNode.name === "ALLEXCEPT" &&
+          (callNode.args[0].kind !== "table" ||
+            callNode.args
+              .slice(1)
+              .some((exceptArgument) => exceptArgument.kind !== "field")) &&
+          throwDaxError(
+            "DAX_ARGUMENT",
+            "ALLEXCEPT accepts a table followed by qualified columns of that table.",
+          ),
+        callNode.name === "RELATEDTABLE" &&
+          callNode.args[0].kind !== "table" &&
+          throwDaxError("DAX_ARGUMENT", "RELATEDTABLE requires a model table."),
+        ["VALUES", "DISTINCT"].includes(callNode.name) &&
+          !["table", "field"].includes(callNode.args[0].kind) &&
+          !isTableArgument(callNode.args[0]) &&
+          throwDaxError(
+            "DAX_ARGUMENT",
+            `${callNode.name} accepts a table or a qualified column.`,
+          ),
+        callNode.name === "DATEADD" &&
+          !["DAY", "MONTH", "QUARTER", "YEAR"].includes(
+            String(callNode.args[2].value).toUpperCase(),
+          ) &&
+          throwDaxError(
+            "DAX_ARGUMENT",
+            "DATEADD interval must be DAY, MONTH, QUARTER or YEAR.",
+          ),
         callNode.name === "ALL" &&
           !["table", "field"].includes(callNode.args[0].kind) &&
           throwDaxError(
             "DAX_ARGUMENT",
             "ALL accepts one table or qualified column.",
           ),
-        ["FILTER", "SUMX", "COUNTROWS"].includes(callNode.name) &&
+        [...iteratorNames, "FILTER", "COUNTROWS"].includes(callNode.name) &&
           !isTableArgument(callNode.args[0]) &&
           throwDaxError(
             "DAX_ARGUMENT",
@@ -162,7 +355,16 @@ function evaluateDaxExpression(dataAccess) {
           ),
         callNode.args.forEach((arg, argumentPosition) => {
           if (!isTableArgument(arg)) return;
-          (["FILTER", "SUMX", "COUNTROWS", "ALL"].includes(callNode.name) &&
+          ([
+            ...iteratorNames,
+            "FILTER",
+            "COUNTROWS",
+            "ALL",
+            "VALUES",
+            "DISTINCT",
+            "ALLEXCEPT",
+            "RELATEDTABLE",
+          ].includes(callNode.name) &&
             argumentPosition === 0) ||
             (callNode.name === "CALCULATE" && argumentPosition > 0) ||
             throwDaxError(
@@ -825,8 +1027,45 @@ function evaluateDaxExpression(dataAccess) {
           if (filterArgument.kind === "call" && filterArgument.name === "ALL")
             return { remove: filterArgument.args[0] };
           if (
+            filterArgument.kind === "call" &&
+            filterArgument.name === "ALLEXCEPT"
+          ) {
+            const keptTable = findTable(filterArgument.args[0].name),
+              keptColumnKeys = new Set(
+                filterArgument.args.slice(1).map((keptColumn) => {
+                  const keptRef = resolveColumn(keptColumn);
+                  return keptRef.tableId === keptTable.id
+                    ? buildTableColumnKey(keptRef)
+                    : throwDaxError(
+                        "DAX_ARGUMENT",
+                        "ALLEXCEPT columns must belong to its table.",
+                      );
+                }),
+              );
+            return {
+              removeColumns: new Set(
+                keptTable.columns
+                  .map((column) =>
+                    buildTableColumnKey({
+                      tableId: keptTable.id,
+                      column: column.name,
+                    }),
+                  )
+                  .filter((columnKey) => !keptColumnKeys.has(columnKey)),
+              ),
+            };
+          }
+          if (
             filterArgument.kind === "table" ||
-            (filterArgument.kind === "call" && filterArgument.name === "FILTER")
+            (filterArgument.kind === "call" &&
+              [
+                "FILTER",
+                "VALUES",
+                "DISTINCT",
+                "DATESYTD",
+                "SAMEPERIODLASTYEAR",
+                "DATEADD",
+              ].includes(filterArgument.name))
           ) {
             const tableResult = requireTableValue(
                 evaluateNode(filterArgument, rowContext),
@@ -846,7 +1085,14 @@ function evaluateDaxExpression(dataAccess) {
                   "DAX_FILTER",
                   "CALCULATE table filters spanning independent dimensions are outside this subset. Use explicit column predicates; FILTER remains available inside SUMX or COUNTROWS.",
                 )
-              : { filters: buildRowFilters(tableResult) };
+              : {
+                  filters: buildRowFilters(tableResult),
+                  // Time intelligence over a marked calendar replaces every
+                  // other filter on that calendar, as a marked date table does.
+                  ...(tableResult.marksCalendar
+                    ? { removeTable: tableResult.tableId }
+                    : {}),
+                };
           }
           const filterColumnRefs = [];
           if (
@@ -864,6 +1110,21 @@ function evaluateDaxExpression(dataAccess) {
                       "IF",
                       "COALESCE",
                       "DIVIDE",
+                      "SWITCH",
+                      "AND",
+                      "OR",
+                      "CONCATENATE",
+                      "LEFT",
+                      "RIGHT",
+                      "LEN",
+                      "UPPER",
+                      "LOWER",
+                      "FORMAT",
+                      "DATE",
+                      "YEAR",
+                      "MONTH",
+                      "DAY",
+                      "TODAY",
                     ].includes(filterNode.name))) &&
                   throwDaxError(
                     "DAX_FILTER",
@@ -912,8 +1173,15 @@ function evaluateDaxExpression(dataAccess) {
         });
         let filters = [...transitionRowContext(rowContext).filters];
         for (const filterSpec of filterSpecs)
-          filterSpec.remove &&
-            (filters = dropFiltersForAll(filters, filterSpec.remove));
+          (filterSpec.remove &&
+            (filters = dropFiltersForAll(filters, filterSpec.remove)),
+            filterSpec.removeColumns &&
+              (filters = stripFilterColumns(filters, filterSpec.removeColumns)),
+            filterSpec.removeTable &&
+              (filters = filters.filter(
+                (existingFilter) =>
+                  existingFilter.tableId !== filterSpec.removeTable,
+              )));
         return (
           (filters = mergeFilterSets(
             filters,
@@ -947,7 +1215,9 @@ function evaluateDaxExpression(dataAccess) {
             .sort();
         if (!yearDateStrings.length) return null;
         const latestDate = yearDateStrings.at(-1),
-          yearStartDate = latestDate.slice(0, 4) + "-01-01",
+          yearStartDate = latestDate.slice(0, 4) + "-01-01";
+        requireCalendarYearStart(calendarDates, latestDate.slice(0, 4));
+        const
           filters = transitionedState.filters.filter(
             (filter) => filter.tableId !== calendarTable.id,
           );
@@ -968,6 +1238,284 @@ function evaluateDaxExpression(dataAccess) {
             transitioned: true,
           })
         );
+      }
+      case "COUNT":
+      case "COUNTA": {
+        const { f: countColumnRef, values } = readColumnValues(
+          args[0],
+          rowContext,
+        );
+        if (
+          syntaxNode.name === "COUNT" &&
+          !["number", "date"].includes(
+            tablesById
+              .get(countColumnRef.tableId)
+              .columns.find((column) => column.name === countColumnRef.column)
+              .type,
+          )
+        )
+          return throwDaxError(
+            "DAX_TYPE",
+            "COUNT requires a number or date column; use COUNTA for text and boolean columns.",
+          );
+        return values.length
+          ? values.filter((value) => value !== null).length
+          : null;
+      }
+      case "AVERAGEX":
+      case "MINX":
+      case "MAXX":
+      case "COUNTX": {
+        const iteratedRows = requireTableValue(
+            evaluateNode(args[0], rowContext),
+          ),
+          expressionValues = iteratedRows.rows
+            .map((row) =>
+              requireScalarValue(
+                evaluateNode(
+                  args[1],
+                  extendRowContext(rowContext, iteratedRows, row),
+                ),
+              ),
+            )
+            .filter((value) => value !== null);
+        if (syntaxNode.name === "COUNTX")
+          return (
+            expressionValues.filter((value) => typeof value == "number")
+              .length || null
+          );
+        if (syntaxNode.name === "AVERAGEX") {
+          const numbers = expressionValues.filter(
+            (value) => typeof value == "number",
+          );
+          return numbers.length
+            ? requireFiniteNumber(sumWithCompensation(numbers) / numbers.length)
+            : null;
+        }
+        if (!expressionValues.length) return null;
+        return expressionValues.reduce((best, value) => {
+          const comparison = compareDaxValues(value, best);
+          return syntaxNode.name === "MINX"
+            ? comparison < 0
+              ? value
+              : best
+            : comparison > 0
+              ? value
+              : best;
+        });
+      }
+      case "VALUES":
+      case "DISTINCT": {
+        if (args[0].kind === "field") {
+          const valuesColumnRef = resolveColumn(args[0]),
+            firstRowByValue = new Map();
+          for (const rowIndex of visibleRows(
+            valuesColumnRef.tableId,
+            rowContext,
+          )) {
+            const valueKey = buildTypedValueKey(
+              readColumnValue(valuesColumnRef, rowIndex),
+            );
+            firstRowByValue.has(valueKey) ||
+              firstRowByValue.set(valueKey, rowIndex);
+          }
+          return {
+            kind: "rows",
+            tableId: valuesColumnRef.tableId,
+            rows: [...firstRowByValue.values()],
+            columns: [valuesColumnRef.column],
+          };
+        }
+        const sourceRows = requireTableValue(evaluateNode(args[0], rowContext));
+        if (syntaxNode.name === "VALUES") return sourceRows;
+        // DISTINCT of a table keeps one row for each distinct combination of values.
+        const distinctColumns =
+            sourceRows.columns ??
+            tablesById
+              .get(sourceRows.tableId)
+              .columns.map((column) => column.name),
+          seenRows = new Set();
+        return {
+          ...sourceRows,
+          rows: sourceRows.rows.filter((row) => {
+            const rowKey = JSON.stringify(
+              distinctColumns.map((column) =>
+                buildTypedValueKey(
+                  readColumnValue({ tableId: sourceRows.tableId, column }, row),
+                ),
+              ),
+            );
+            return seenRows.has(rowKey) ? false : (seenRows.add(rowKey), true);
+          }),
+        };
+      }
+      case "ALLEXCEPT": {
+        const exceptTableId = findTable(args[0].name).id;
+        return {
+          kind: "rows",
+          tableId: exceptTableId,
+          rows: allRowIndexes(exceptTableId),
+        };
+      }
+      case "RELATEDTABLE": {
+        const relatedTable = findTable(args[0].name),
+          currentRow = rowContext.rows.at(-1);
+        if (!currentRow || currentRow.columns)
+          return throwDaxError(
+            "DAX_ROW",
+            "RELATEDTABLE requires a full row context on the one side of a relationship.",
+          );
+        if (
+          currentRow.tableId === relatedTable.id ||
+          !dataAccess.canFilter(currentRow.tableId, relatedTable.id)
+        )
+          return throwDaxError(
+            "DAX_RELATIONSHIP",
+            "RELATEDTABLE requires a relationship from the current row's table to the requested table.",
+          );
+        return {
+          kind: "rows",
+          tableId: relatedTable.id,
+          rows: visibleRows(relatedTable.id, transitionRowContext(rowContext)),
+        };
+      }
+      case "SWITCH": {
+        const switchSubject = evaluateArg(0),
+          hasDefaultResult = args.length % 2 === 0,
+          lastPairStart = hasDefaultResult ? args.length - 3 : args.length - 2;
+        for (let pairStart = 1; pairStart <= lastPairStart; pairStart += 2)
+          if (compareDaxValues(switchSubject, evaluateArg(pairStart)) === 0)
+            return evaluateArg(pairStart + 1);
+        return hasDefaultResult ? evaluateArg(args.length - 1) : null;
+      }
+      case "AND":
+        return (
+          requireLogicalOperand(evaluateArg(0)) &&
+          requireLogicalOperand(evaluateArg(1))
+        );
+      case "OR":
+        return (
+          requireLogicalOperand(evaluateArg(0)) ||
+          requireLogicalOperand(evaluateArg(1))
+        );
+      case "CONCATENATE":
+        return daxText(evaluateArg(0)) + daxText(evaluateArg(1));
+      case "FORMAT":
+        return dataAccess.format(evaluateArg(0), daxText(evaluateArg(1)));
+      case "LEFT":
+      case "RIGHT": {
+        const sourceText = daxText(evaluateArg(0)),
+          requestedLength = args[1]
+            ? requireNumericOperand(evaluateArg(1))
+            : 1;
+        requestedLength < 0 &&
+          throwDaxError(
+            "DAX_ARGUMENT",
+            `${syntaxNode.name} length cannot be negative.`,
+          );
+        const characterCount = Math.floor(requestedLength);
+        return syntaxNode.name === "LEFT"
+          ? sourceText.slice(0, characterCount)
+          : characterCount
+            ? sourceText.slice(-characterCount)
+            : "";
+      }
+      case "LEN":
+        return daxText(evaluateArg(0)).length;
+      case "UPPER":
+        return daxText(evaluateArg(0)).toUpperCase();
+      case "LOWER":
+        return daxText(evaluateArg(0)).toLowerCase();
+      case "DATE": {
+        const [yearNumber, monthNumber, dayNumber] = [0, 1, 2].map((index) =>
+            Math.trunc(requireNumericOperand(evaluateArg(index))),
+          ),
+          builtDate = new Date(0);
+        builtDate.setUTCFullYear(yearNumber, monthNumber - 1, dayNumber);
+        return builtDate.getUTCFullYear() >= 1 &&
+          builtDate.getUTCFullYear() <= 9999
+          ? formatIsoDate(
+              builtDate.getUTCFullYear(),
+              builtDate.getUTCMonth() + 1,
+              builtDate.getUTCDate(),
+            )
+          : throwDaxError("DAX_ARGUMENT", "DATE is outside years 1 to 9999.");
+      }
+      case "YEAR":
+      case "MONTH":
+      case "DAY": {
+        const dateValue = evaluateArg(0);
+        if (dateValue === null) return null;
+        const parts = parseIsoDate(dateValue, syntaxNode.name);
+        return syntaxNode.name === "YEAR"
+          ? parts.year
+          : syntaxNode.name === "MONTH"
+            ? parts.month
+            : parts.day;
+      }
+      case "TODAY":
+        return dataAccess.today();
+      case "DATESYTD":
+      case "SAMEPERIODLASTYEAR":
+      case "DATEADD": {
+        const dateColumnRef = resolveColumn(args[0]),
+          calendarTable = tablesById.get(dateColumnRef.tableId);
+        if (calendarTable.dateColumn !== dateColumnRef.column)
+          return throwDaxError(
+            "DAX_CALENDAR",
+            `${syntaxNode.name} requires a marked physical calendar date column.`,
+          );
+        const calendarRows = allRowIndexes(calendarTable.id),
+          calendarDates = calendarRows.map((calendarRowIndex) =>
+            String(readColumnValue(dateColumnRef, calendarRowIndex)),
+          );
+        validateMarkedCalendarDays(calendarDates);
+        const visibleDates = visibleRows(
+          calendarTable.id,
+          transitionRowContext(rowContext),
+        )
+          .map((visibleIndex) => calendarDates[visibleIndex])
+          .sort();
+        let wantedDates;
+        if (syntaxNode.name === "DATESYTD") {
+          const latestVisible = visibleDates.at(-1);
+          if (latestVisible === undefined) wantedDates = new Set();
+          else {
+            requireCalendarYearStart(calendarDates, latestVisible.slice(0, 4));
+            const yearStart = `${latestVisible.slice(0, 4)}-01-01`;
+            wantedDates = new Set(
+              calendarDates.filter(
+                (calendarDate) =>
+                  calendarDate >= yearStart && calendarDate <= latestVisible,
+              ),
+            );
+          }
+        } else {
+          const intervalCount =
+              syntaxNode.name === "SAMEPERIODLASTYEAR"
+                ? -1
+                : Math.trunc(requireNumericOperand(evaluateArg(1))),
+            intervalName =
+              syntaxNode.name === "SAMEPERIODLASTYEAR"
+                ? "YEAR"
+                : String(evaluateArg(2)).toUpperCase();
+          Math.abs(intervalCount) > 1e4 &&
+            throwDaxError(
+              "DAX_ARGUMENT",
+              "DATEADD shifts at most 10,000 intervals.",
+            );
+          wantedDates = shiftIsoDates(visibleDates, intervalCount, intervalName);
+        }
+        // Shifted dates that the calendar does not contain are dropped.
+        return {
+          kind: "rows",
+          tableId: calendarTable.id,
+          rows: calendarRows.filter((calendarRowIndex) =>
+            wantedDates.has(calendarDates[calendarRowIndex]),
+          ),
+          columns: [dateColumnRef.column],
+          marksCalendar: true,
+        };
       }
     }
   }
@@ -992,16 +1540,25 @@ function evaluateDaxExpression(dataAccess) {
                   "MAX",
                   "DISTINCTCOUNT",
                   "SELECTEDVALUE",
+                  "COUNT",
+                  "COUNTA",
                 ].includes(daxNode.name) &&
                 referencedTableIds.add(resolveColumn(daxNode.args[0]).tableId),
               daxNode.kind === "call" &&
-                ["SUMX", "COUNTROWS"].includes(daxNode.name))
+                [...iteratorNames, "COUNTROWS"].includes(daxNode.name))
             ) {
               let aggregateSource = daxNode.args[0];
               for (
                 ;
                 aggregateSource.kind === "call" &&
-                ["FILTER", "ALL"].includes(aggregateSource.name);
+                [
+                  "FILTER",
+                  "ALL",
+                  "VALUES",
+                  "DISTINCT",
+                  "ALLEXCEPT",
+                  "RELATEDTABLE",
+                ].includes(aggregateSource.name);
               )
                 aggregateSource = aggregateSource.args[0];
               aggregateSource.kind === "table"
@@ -1200,15 +1757,13 @@ function isValidColumnValue(value, column) {
             new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value;
 }
 function validateMarkedCalendarDays(days) {
-  const sortedDays = days.map((day) => String(day)).sort(),
-    year = sortedDays[0]?.slice(0, 4);
+  const sortedDays = days.map((day) => String(day)).sort();
   (!sortedDays.length ||
     new Set(sortedDays).size !== sortedDays.length ||
-    sortedDays[0] !== `${year}-01-01` ||
-    sortedDays.at(-1) !== `${year}-12-31`) &&
+    sortedDays.some((day) => !isoDatePattern.test(day))) &&
     throwDaxError(
       "DAX_CALENDAR",
-      "A marked calendar must contain every unique day of one complete calendar year, without blanks.",
+      "A marked calendar must contain unique consecutive days, without blanks.",
     );
   for (let dayIndex = 1; dayIndex < sortedDays.length; dayIndex++)
     new Date(sortedDays[dayIndex] + "T00:00:00Z").getTime() -
@@ -1218,6 +1773,15 @@ function validateMarkedCalendarDays(days) {
         "DAX_CALENDAR",
         "The marked calendar has a missing or invalid day.",
       );
+}
+// A year-to-date total needs the calendar to reach back to 1 January of that
+// year, or the total would silently leave out the start of the year.
+function requireCalendarYearStart(days, year) {
+  days.map(String).includes(`${year}-01-01`) ||
+    throwDaxError(
+      "DAX_CALENDAR",
+      `Year-to-date needs the marked calendar to include 1 January ${year}.`,
+    );
 }
 function matchesQueryFilter(value, operator, filterValue) {
   switch (operator) {
@@ -1720,8 +2284,15 @@ function evaluateDataModelQuery(workbook, definition, query, options = {}) {
         table.columns.some((column) => column.expression !== undefined),
       )
     ) {
+      let cachedToday;
       const daxEvaluator = evaluateDaxExpression({
         definition: model,
+        today: () =>
+          (cachedToday ??= resolveLocalDateTime(
+            workbook.datePolicy,
+          ).localDateTime.slice(0, 10)),
+        format: (formatValue, formatPattern) =>
+          formatDaxValue(workbook, formatValue, formatPattern),
         count: (countTableId) => modelTableSnapshots.get(countTableId).count,
         value: (valueTableId, columnName, valueRowIndex) =>
           decodeColumnValue(
@@ -2638,4 +3209,5 @@ export {
   LabeledField,
   buildModelTableFromRange,
   DaxExpressionInput,
+  shiftIsoDates,
 };

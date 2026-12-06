@@ -1971,7 +1971,7 @@ function resolveLocalDateTime(policyInput, instant = new Date()) {
 }
 const calculationFeatureSupport = Object.freeze({
   supported: ["RAND", "RANDBETWEEN", "NOW", "TODAY", "OFFSET", "INDIRECT"],
-  unsupported: ["INFO"],
+  unsupported: [],
   refresh:
     "Automatic committed revisions and explicit Calculate Now refresh volatile formulas and their dependents. Repeated reads, selection and rendering reuse the same snapshot. Manual edits leave affected results pending until Calculate Now.",
   random:
