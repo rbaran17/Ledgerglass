@@ -85,6 +85,11 @@ import {
   rewriteFormulaReferences,
   rewriteStructuredReferences,
 } from "./08-table-pivot-query-definitions.js";
+import {
+  addOpenRangeDependents,
+  createDynamicReferenceFunctions,
+  createOpenRangeReader,
+} from "./08b-dynamic-and-open-references.js";
 
 function evaluateWorkbookFormulas(
   workbook,
@@ -177,6 +182,9 @@ function evaluateWorkbookFormulas(
                 cell.raw.replace(/"(?:[^"]|"")*"/g, '""').includes(":")) ||
               /[{}#]/.test(cell.raw.replace(/"(?:[^"]|"")*"/g, '""')) ||
               /^=\s*[^()+*/]*:/.test(cell.raw) ||
+              (/^=\s*(?:_xlfn\.)?(?:OFFSET|INDIRECT)\s*\(/i.test(cell.raw) &&
+                (cell.raw.includes(":") ||
+                  (cell.raw.match(/,/g)?.length ?? 0) >= 3)) ||
               (workbook.definedNames?.length &&
                 /^=\s*[A-Za-z_][A-Za-z0-9_.]*\s*$/.test(cell.raw))),
         )
@@ -190,6 +198,32 @@ function evaluateWorkbookFormulas(
           );
         }),
     );
+  const openReads = new Map(),
+    externalSheetIds = new Set(
+      externalLinkAliases.sheets.map((externalSheet) => externalSheet.id),
+    ),
+    openRangeReader = createOpenRangeReader({
+      issue: (errorCode) => issue(errorCode),
+      isIssue: isFormulaError,
+      readCell: (readSheetId, readAddress) =>
+        readCell(readSheetId, readAddress),
+      spillCellValues: spillCellValues,
+      spillCandidateAddresses: spillCandidateAddresses,
+      isBusy: (busySheetId, busyAddress) =>
+        activeFormulaCells.has(`${busySheetId}:${busyAddress}`) ||
+        parsingCells.has(`${busySheetId}:${busyAddress}`),
+      isComputed: (computedSheetId, computedAddress) =>
+        computedCellValues.has(`${computedSheetId}:${computedAddress}`),
+      budgetTracker: budgetTracker,
+      calculationContext: calculationContext,
+      accessPolicy: accessPolicy,
+      externalSheetIds: externalSheetIds,
+      activeFormulaCells: activeFormulaCells,
+      readDependencies: readDependencies,
+      openReads: openReads,
+      addReads: (readCount) =>
+        (cellReadCount += readCount) > workbookLimits.maxCells,
+    });
   const prepareFormulaText = (
       formulaText,
       formulaSheetId,
@@ -315,6 +349,20 @@ function evaluateWorkbookFormulas(
             (scanPosition += spillRefMatch[0].length));
           continue;
         }
+        const openAxisMatch =
+          scanPosition === 0 ||
+          !/[A-Za-z0-9_.$]/.test(expandedFormula[scanPosition - 1])
+            ? /^(?:\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?[1-9]\d*:\$?[1-9]\d*)(?![A-Za-z0-9_.$(!])/.exec(
+                expandedFormula.slice(scanPosition),
+              )
+            : null;
+        if (openAxisMatch) {
+          // The parser reads $A:$A as a column before the first one; absolute
+          // markers do not change what a whole row or column refers to.
+          ((rewrittenText += openAxisMatch[0].replace(/\$/g, "")),
+            (scanPosition += openAxisMatch[0].length));
+          continue;
+        }
         rewrittenText += expandedFormula[scanPosition++];
       }
       return rewrittenText.replace(/\b_xlfn\.(?:_xlws\.)?/gi, "");
@@ -348,6 +396,8 @@ function evaluateWorkbookFormulas(
             const rangeSheet = getSheetByName(sheet),
               row = rangeEnd.row,
               col = rangeEnd.col;
+            if (openRangeReader.isOpen(from, rangeEnd))
+              return openRangeReader.read(rangeSheet, from, rangeEnd);
             if (
               from.row < 1 ||
               from.col < 1 ||
@@ -411,6 +461,8 @@ function evaluateWorkbookFormulas(
                     });
                   }
                 : undefined,
+            clampOpenRange: (clampSheet, clampRange) =>
+              openRangeReader.clamp(clampSheet, clampRange),
             isActive: (checkSheetId, checkAddress) =>
               activeFormulaCells.has(`${checkSheetId}:${checkAddress}`),
             expandedFormula: (cell, nameScope) => {
@@ -520,6 +572,23 @@ function evaluateWorkbookFormulas(
       workbookFormulaEngine.sheetNames = workbook.sheets.map(
         (sheetRecord) => sheetRecord.name,
       );
+      const dynamicReferenceFunctions = createDynamicReferenceFunctions({
+          engine: workbookFormulaEngine,
+          issue: issue,
+          isIssue: isFormulaError,
+          workbook: workbook,
+          getSheetByName: getSheetByName,
+          getSheetById: (lookupSheetId) => sheetsById.get(lookupSheetId),
+          allowName: accessPolicy?.allowName,
+        }),
+        callWithoutDynamicReferences = workbookFormulaEngine._callFunction.bind(
+          workbookFormulaEngine,
+        );
+      workbookFormulaEngine._callFunction = (referenceName, referenceArgs) =>
+        dynamicReferenceFunctions(
+          referenceName.replace(/^_xlfn\./i, "").toUpperCase(),
+          referenceArgs,
+        ) ?? callWithoutDynamicReferences(referenceName, referenceArgs);
       if (installedExtensionFunctions.length) {
         const originalCallFunction = workbookFormulaEngine._callFunction.bind(
           workbookFormulaEngine,
@@ -1034,7 +1103,12 @@ function evaluateWorkbookFormulas(
                   if (
                     readDependencies
                       .get(cellKey)
-                      ?.has(`${sheetId}:${obstruction}`)
+                      ?.has(`${sheetId}:${obstruction}`) ||
+                    openRangeReader.readsCellThroughOpenRange(
+                      cellKey,
+                      sheetId,
+                      obstruction,
+                    )
                   ) {
                     hasCycle = true;
                     break;
@@ -1114,7 +1188,8 @@ function evaluateWorkbookFormulas(
               : issue("#ERROR!");
         } finally {
           (activeFormulaCells.delete(cellKey),
-            readDependencies.delete(cellKey));
+            readDependencies.delete(cellKey),
+            openReads.delete(cellKey));
         }
         return computedValue;
       })();
@@ -1313,7 +1388,8 @@ function evaluateWorkbookFormulas(
       } finally {
         (budgetTracker.end(),
           activeFormulaCells.delete(expressionKey),
-          readDependencies.delete(expressionKey));
+          readDependencies.delete(expressionKey),
+          openReads.delete(expressionKey));
       }
     }),
     (getCellValue.getSpillRange = (spillSheetId, spillAddress) => (
@@ -1997,6 +2073,7 @@ function recalculateWorkbookFormulas(
           dependentsByPrecedent.set(precedentKey, dependentKeys));
       }),
     );
+    addOpenRangeDependents(dependentsByPrecedent, affectedKeys);
     const changeQueue = [...affectedKeys];
     for (let queueIndex = 0; queueIndex < changeQueue.length; queueIndex++)
       for (const dependentKey of dependentsByPrecedent.get(

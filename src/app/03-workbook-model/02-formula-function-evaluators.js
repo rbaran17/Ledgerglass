@@ -502,14 +502,32 @@ function toSignedDecimalParts(value) {
 }
 function sumDecimalParts(values) {
   const coefficientsByExponent = new Map();
+  // Integers are added as plain numbers and folded into the exact total only
+  // when the running sum could stop being exact; this keeps long columns of
+  // whole numbers fast without changing any result.
+  let integerSum = 0;
+  const foldIntegerSum = () => {
+    if (!integerSum) return;
+    coefficientsByExponent.set(
+      0,
+      (coefficientsByExponent.get(0) ?? 0n) + BigInt(integerSum),
+    );
+    integerSum = 0;
+  };
   for (const value of values) {
     if (!Number.isFinite(value)) return;
+    if (Number.isInteger(value) && Math.abs(value) < 2 ** 40) {
+      integerSum += value;
+      Math.abs(integerSum) > 2 ** 51 && foldIntegerSum();
+      continue;
+    }
     const { coefficient, exponent } = toSignedDecimalParts(value);
     coefficientsByExponent.set(
       exponent,
       (coefficientsByExponent.get(exponent) ?? 0n) + coefficient,
     );
   }
+  foldIntegerSum();
   const nonZeroEntries = [...coefficientsByExponent].filter(
     ([, summedCoefficient]) => summedCoefficient !== 0n,
   );
@@ -2018,7 +2036,10 @@ function evaluateStatisticalFunction(
           numericValues[upperIndex] * interpolationWeight,
       );
 }
-const ownedLookupFunctionNames = ["LOOKUP", "CHOOSE"],
+// Matrices produced by open-ended ranges such as A:C. They hold the used part of
+// the range, so the lookup size limit applies to the cells actually stored.
+const openRangeMatrices = new WeakSet(),
+  ownedLookupFunctionNames = ["LOOKUP", "CHOOSE"],
   notOwnedLookupSentinel = Symbol("not an owned lookup function");
 function evaluateLookupFunction(functionName, args, context) {
   if (!["VLOOKUP", "HLOOKUP", "LOOKUP", "CHOOSE"].includes(functionName))
@@ -2043,7 +2064,9 @@ function evaluateLookupFunction(functionName, args, context) {
           !matrix[0].length ||
           matrix.some((row) => row.length !== matrix[0].length)) &&
           fail(),
-        matrix.length * matrix[0].length > 2e4 && fail("#LIMIT!"),
+        matrix.length * matrix[0].length > 2e4 &&
+          !openRangeMatrices.has(value) &&
+          fail("#LIMIT!"),
         matrix
       );
     },
@@ -2114,17 +2137,24 @@ function evaluateLookupFunction(functionName, args, context) {
     typeof value == "string" ? value.toLowerCase() : value;
   let matchIndex = -1;
   if (isApproximate) {
-    (!["number", "string", "boolean"].includes(typeof lookupValue) ||
-      lookupVector.some((entry) => typeof entry != typeof lookupValue)) &&
-      fail();
-    const normalizedVector = lookupVector.map(normalizeCase),
-      normalizedLookupValue = normalizeCase(lookupValue);
-    (normalizedVector.some(
-      (normalizedEntry, entryIndex) =>
-        entryIndex > 0 && normalizedEntry < normalizedVector[entryIndex - 1],
+    !["number", "string", "boolean"].includes(typeof lookupValue) && fail();
+    // Entries of another type, and blanks, are skipped as in Excel.
+    const comparableIndexes = [];
+    lookupVector.forEach((entry, entryIndex) => {
+      typeof entry == typeof lookupValue && comparableIndexes.push(entryIndex);
+    });
+    const normalizedLookupValue = normalizeCase(lookupValue);
+    (comparableIndexes.some(
+      (entryIndex, comparablePosition) =>
+        comparablePosition > 0 &&
+        normalizeCase(lookupVector[entryIndex]) <
+          normalizeCase(
+            lookupVector[comparableIndexes[comparablePosition - 1]],
+          ),
     ) && fail(),
-      normalizedVector.forEach((normalizedEntry, entryIndex) => {
-        normalizedEntry <= normalizedLookupValue && (matchIndex = entryIndex);
+      comparableIndexes.forEach((entryIndex) => {
+        normalizeCase(lookupVector[entryIndex]) <= normalizedLookupValue &&
+          (matchIndex = entryIndex);
       }));
   } else {
     let comparisonCost = 0;
@@ -2325,6 +2355,7 @@ export {
   notOwnedLogicalSentinel,
   formatCellValueWithNumberFormat,
   matrixResultFunctionNames,
+  openRangeMatrices,
 };
 
 /* Also used by the workers. */
