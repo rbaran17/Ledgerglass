@@ -7,6 +7,11 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # The Node type definitions follow the Node version the project runs on (22, see "engines"),
+      # so that code cannot use an API the runtime does not have. Raise both together.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
   - package-ecosystem: npm
     directory: /desktop
     schedule: {interval: weekly}
