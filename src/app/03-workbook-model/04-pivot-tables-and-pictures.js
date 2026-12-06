@@ -9,6 +9,7 @@ import {
   workbookLimits,
   supportedFinancialFunctionNames,
 } from "../02-text-and-financial-functions.js";
+import { additionalFunctionNames } from "../02b-additional-functions.js";
 import { strToU8 } from "fflate";
 import {
   string,
@@ -2286,6 +2287,7 @@ const aggregateFunctionNames = [
       ...databaseFunctionNames,
       ...statisticalFunctionNames,
       ...ownedLookupFunctionNames,
+      ...additionalFunctionNames,
       ...localBindingFunctionNames,
       ...specialistFunctionNames,
       ...XL,

@@ -1,4 +1,8 @@
 import { flattenNestedValues } from "../02-text-and-financial-functions.js";
+import {
+  evaluateAdditionalFunction,
+  notAdditionalFunction,
+} from "../02b-additional-functions.js";
 import { isPlainObjectValue } from "./01-cell-styles-and-themes.js";
 import { isNullOrEmptyValue } from "./03-defined-names.js";
 import {
@@ -638,6 +642,21 @@ function createWorkbookFormulaEngine(
             : lowerBound +
                 Math.floor(Math.random() * (upperBound - lowerBound + 1));
         }
+        const additionalResult = evaluateAdditionalFunction(
+          functionName,
+          args,
+          {
+            retrieve: retrieve,
+            issue: issue,
+            isIssue: isFormulaError,
+            clock: clock,
+            position: engine.position,
+            sheetNames: engine.sheetNames,
+            call: (calledName, calledArgs) =>
+              engine._callFunction(calledName, calledArgs),
+          },
+        );
+        if (additionalResult !== notAdditionalFunction) return additionalResult;
         const dateResult = evaluateDateFunction(functionName, args, {
           retrieve: retrieve,
           issue: issue,

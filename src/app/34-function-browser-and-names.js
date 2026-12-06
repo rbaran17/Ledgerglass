@@ -22,6 +22,7 @@ import {
   functionDescriptions,
   functionArgumentSignatures,
 } from "./33-page-setup-and-print.js";
+import { additionalFunctionSpecs } from "./02b-additional-functions.js";
 
 const absFunctionSpec = { family: "local", signature: "number" },
   accrintFunctionSpec = {
@@ -1362,6 +1363,7 @@ const absFunctionSpec = { family: "local", signature: "number" },
     CALL: "actuarial",
     "REGISTER.ID": "actuarial",
   });
+Object.assign(functionSpecsByName, additionalFunctionSpecs);
 function classifyFunctionFamily(functionName) {
   if (
     ((functionName = functionName.toUpperCase()),
