@@ -11,7 +11,12 @@ import {
   FormatCellsDialog,
 } from "../23-format-cells-and-conditional-formatting.js";
 import { ThemesAndCellStylesDialog } from "../22-themes-and-cell-styles.js";
-import { MergeCellsPreviewDialog } from "../24-merge-audit-and-ribbon-helpers.js";
+import {
+  DockedToolContext,
+  dockedToolModes,
+  MergeCellsPreviewDialog,
+} from "../24-merge-audit-and-ribbon-helpers.js";
+import ReactDom from "react-dom";
 import { M4e } from "../48-move-cells-and-reference-repair.js";
 import {
   OutlineToolsPanel,
@@ -120,10 +125,23 @@ function EditorDialogs({
   filterResult,
   latestEditStateRef,
   handleCalculationCompleted,
+  toolDockElement,
 }) {
-  return (
-    dialogState.activeDialogMode &&
-    (() => {
+  if (!dialogState.activeDialogMode) return null;
+  // A docked tool is drawn inside the work area, beside the grid, not over the application.
+  if (dockedToolModes.has(dialogState.activeDialogMode))
+    return toolDockElement
+      ? ReactDom.createPortal(
+          i.jsx(DockedToolContext.Provider, {
+            value: true,
+            children: renderActiveDialog(),
+          }),
+          toolDockElement,
+        )
+      : null;
+  return renderActiveDialog();
+  function renderActiveDialog() {
+    return (() => {
       const dialogProps = {
         mode: dialogState.activeDialogMode,
         workbook: activeWorkbook,
@@ -905,8 +923,8 @@ function EditorDialogs({
                               },
                               dialogState.activeDialogMode,
                             );
-    })()
-  );
+    })();
+  }
 }
 
 export { EditorDialogs };

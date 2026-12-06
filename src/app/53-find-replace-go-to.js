@@ -4,6 +4,7 @@ import { Search, X } from "lucide-react";
 import i from "react/jsx-runtime";
 import ne from "react";
 import A2e from "react-dom";
+import { DockedToolContext } from "./24-merge-audit-and-ribbon-helpers.js";
 import {
   maxRowHeight,
   workbookLimits,
@@ -380,17 +381,29 @@ function FindReplaceDialog(props) {
     titleId = ne.useId(),
     dialogRef = ne.useRef(null),
     firstFieldRef = ne.useRef(null),
-    propsRef = ne.useRef(props);
+    propsRef = ne.useRef(props),
+    isDocked = ne.useContext(DockedToolContext);
   propsRef.current = props;
   const selectionRef = ne.useRef({
+    sheetId: props.sheetId,
+    range: props.range,
+    ranges: props.ranges ? [...props.ranges] : [props.range],
+    sheetName:
+      props.workbook.sheets.find((sheet) => sheet.id === props.sheetId)?.name ??
+      "Worksheet",
+  });
+  // Docked, the panel stays open while the user moves to another sheet: search that sheet, and
+  // treat the selection there as the new "selection" to search within.
+  if (isDocked && selectionRef.current.sheetId !== props.sheetId)
+    selectionRef.current = {
       sheetId: props.sheetId,
       range: props.range,
       ranges: props.ranges ? [...props.ranges] : [props.range],
       sheetName:
         props.workbook.sheets.find((sheet) => sheet.id === props.sheetId)
           ?.name ?? "Worksheet",
-    }),
-    [activeTab, setActiveTab] = ne.useState(props.initialTab ?? "find"),
+    };
+  const [activeTab, setActiveTab] = ne.useState(props.initialTab ?? "find"),
     [scope, setScope] = ne.useState("sheet"),
     [lookIn, setLookIn] = ne.useState("raw"),
     [order, setOrder] = ne.useState("rows"),
@@ -678,20 +691,20 @@ function FindReplaceDialog(props) {
   return i.jsx("div", {
     className: "st-backdrop",
     onMouseDown: (event) => {
-      event.target === event.currentTarget && props.onClose();
+      !isDocked && event.target === event.currentTarget && props.onClose();
     },
     children: i.jsxs("section", {
       className: "st-dialog",
       ref: dialogRef,
       role: "dialog",
-      "aria-modal": "true",
+      "aria-modal": isDocked ? "false" : "true",
       "aria-labelledby": titleId,
       onKeyDown: (event) => {
         if (event.key === "Escape")
           (event.preventDefault(),
             event.stopPropagation(),
             propsRef.current.onClose());
-        else if (event.key === "Tab") {
+        else if (event.key === "Tab" && !isDocked) {
           const focusables = Array.from(
               dialogRef.current?.querySelectorAll(
                 'button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex="0"]',

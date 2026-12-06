@@ -98,7 +98,10 @@ import {
 
 import { ConnectionStatusNotice } from "./22-themes-and-cell-styles.js";
 
-import { useCalculationRun } from "./24-merge-audit-and-ribbon-helpers.js";
+import {
+  dockedToolModes,
+  useCalculationRun,
+} from "./24-merge-audit-and-ribbon-helpers.js";
 
 import { AnalysisSnapshotNotice } from "./38-data-analysis-dialog.js";
 
@@ -289,6 +292,8 @@ function MainWorksheetEditor({
   const isEditingLocked = readOnly || !!activeSheet.protection?.enabled,
     selectionState = useSelectionState();
   useDialogFocusTrap(selectionState.appRootRef);
+  // Where a docked tool is drawn; set once the slot beside the grid is on the page.
+  const [toolDockElement, setToolDockElement] = ne.useState(null);
   const navigationState = useNavigationState(),
     formulaEntryState = useFormulaEntryState();
 
@@ -2249,6 +2254,7 @@ function MainWorksheetEditor({
           },
         }),
       i.jsx(EditorDialogs, {
+        toolDockElement,
         viewAndSelectionActions,
         persistenceActions,
         cellEditActions,
@@ -2709,6 +2715,11 @@ function MainWorksheetEditor({
                 matchingRowCount,
                 renderGridPane,
               }),
+              dockedToolModes.has(dialogState.activeDialogMode) &&
+                i.jsx("div", {
+                  className: "lg-tool-dock",
+                  ref: setToolDockElement,
+                }),
               i.jsx(EditorSidePanel, {
                 viewAndSelectionActions,
                 cellEditActions,

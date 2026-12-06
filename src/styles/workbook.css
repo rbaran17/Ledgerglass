@@ -13922,3 +13922,55 @@ body:has(> #root > .lg-app) {
     min-height: 40px;
   }
 }
+
+/* Docked tools: a tool listed in dockedToolModes is drawn here, beside the grid, in place of a
+   centred dialog. The grid gives up the width and stays usable. */
+.lg-app .lg-tool-dock {
+  flex: none;
+  width: min(460px, 46vw);
+  min-width: 0;
+  display: flex;
+  border-left: 1px solid #c8c8c8;
+  background: #fff;
+  overflow: hidden;
+}
+.lg-app .lg-tool-dock > [class$="-backdrop"] {
+  position: static;
+  z-index: auto;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 0;
+  background: none;
+  background-color: transparent;
+}
+.lg-app .lg-tool-dock > [class$="-backdrop"] > [role="dialog"] {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: auto;
+}
+@media (max-width: 800px) {
+  .lg-app .lg-tool-dock {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    width: min(420px, 92vw);
+    box-shadow: -4px 0 16px #0002;
+  }
+}
+@media print {
+  .lg-app .lg-tool-dock {
+    display: none;
+  }
+}
