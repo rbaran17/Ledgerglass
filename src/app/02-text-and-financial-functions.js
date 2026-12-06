@@ -227,10 +227,20 @@ const supportedFinancialFunctionNames = [
     ACCRINT: [6, 8],
     ACCRINTM: [4, 5],
   },
-  flattenNestedValues = (nestedValue) =>
-    Array.isArray(nestedValue)
-      ? nestedValue.flatMap(flattenNestedValues)
-      : [nestedValue],
+  flattenNestedValues = (nestedValue) => {
+    if (!Array.isArray(nestedValue)) return [nestedValue];
+    const flattenedValues = [],
+      appendValues = (values) => {
+        for (let index = 0; index < values.length; index++) {
+          if (!(index in values)) continue;
+          const value = values[index];
+          Array.isArray(value)
+            ? appendValues(value)
+            : flattenedValues.push(value);
+        }
+      };
+    return (appendValues(nestedValue), flattenedValues);
+  },
   compensatedSum = (values) => {
     let sum = 0,
       compensation = 0;

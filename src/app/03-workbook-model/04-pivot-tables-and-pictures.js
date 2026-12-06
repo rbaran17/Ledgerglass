@@ -2277,8 +2277,10 @@ const aggregateFunctionNames = [
     "STDEV.S",
     "VAR.S",
   ],
+  dynamicReferenceFunctionNames = ["INDIRECT", "OFFSET"],
   builtinFunctionNames = [
     ...new Set([
+      ...dynamicReferenceFunctionNames,
       ...aggregateFunctionNames,
       ...supportedFunctionNames,
       ...modernFunctionNames,
