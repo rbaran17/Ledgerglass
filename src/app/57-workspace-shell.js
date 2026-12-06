@@ -22,6 +22,7 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import Hq from "react-dom/client";
+import { resolveEnabledWorkbookFeatures } from "./workbook-features.js";
 import {
   normalizeWorkbookInput,
   createBlankWorkbook,
@@ -1087,18 +1088,47 @@ function EmbeddedWorkbookWorkspace() {
   });
 }
 const pageUrlParams = new URLSearchParams(location.search);
+/**
+ * Lets the standalone page be opened with only some optional features, the way a host would embed
+ * it: `?features=charts,tables` turns on only those, `?without=assistant,audit` turns those off.
+ * Names are the keys of `workbookFeatures`; an unknown name is reported on the page.
+ */
+function readPageFeatures() {
+  const names = (parameter) =>
+    (pageUrlParams.get(parameter) ?? "")
+      .split(",")
+      .map((name) => name.trim())
+      .filter(Boolean);
+  if (pageUrlParams.has("features")) return names("features");
+  if (pageUrlParams.has("without"))
+    return Object.fromEntries(names("without").map((name) => [name, false]));
+}
+let pageFeatures, pageFeaturesError;
+try {
+  pageFeatures = readPageFeatures();
+  resolveEnabledWorkbookFeatures(pageFeatures);
+} catch (error) {
+  pageFeaturesError = error.message;
+}
 Hq.createRoot(document.getElementById("root")).render(
   pageUrlParams.has("embedded") ||
     document.documentElement.dataset.mode === "embedded"
     ? i.jsx(EmbeddedWorkbookWorkspace, {})
-    : i.jsx(WorkbookSyncBoundary, {
-        actor: "Preparer",
-        initialWorkbook: pageUrlParams.has("demo")
-          ? buildSampleWorkbook()
-          : undefined,
-        persistenceKey:
-          pageUrlParams.has("temporary") || pageUrlParams.has("demo")
-            ? undefined
-            : "excel-workbook-v2",
-      }),
+    : pageFeaturesError
+      ? i.jsx("p", {
+          role: "alert",
+          style: { padding: 24 },
+          children: pageFeaturesError,
+        })
+      : i.jsx(WorkbookSyncBoundary, {
+          features: pageFeatures,
+          actor: "Preparer",
+          initialWorkbook: pageUrlParams.has("demo")
+            ? buildSampleWorkbook()
+            : undefined,
+          persistenceKey:
+            pageUrlParams.has("temporary") || pageUrlParams.has("demo")
+              ? undefined
+              : "excel-workbook-v2",
+        }),
 );

@@ -8,6 +8,7 @@ import {
 } from "../04-cell-input-paste-and-fill.js";
 
 function EditorRibbonBar({
+  featureGate,
   viewAndSelectionActions,
   cellEditActions,
   gridInteractionActions,
@@ -32,6 +33,7 @@ function EditorRibbonBar({
   activeCell,
 }) {
   return i.jsx(WorkbookRibbon, {
+    featureGate,
     onTool: gridInteractionActions.runEditorCommand,
     onQuick: gridInteractionActions.runQuickCommand,
     sheetProtected: !!activeSheet.protection?.enabled,

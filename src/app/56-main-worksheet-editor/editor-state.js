@@ -37,13 +37,29 @@ function usePersistenceState() {
 }
 
 /** Which dialog, side panel, prompt or inspector overlay is open */
-function useDialogState() {
+function useDialogState(featureGate) {
   const [isWorkbookHealthDialogOpen, setIsWorkbookHealthDialogOpen] =
       ne.useState(false),
-    [activeDialogMode, setActiveDialogMode] = ne.useState(null),
+    [activeDialogMode, setAnyDialogMode] = ne.useState(null),
     [automationInspection, setAutomationInspection] = ne.useState(),
-    [sidePanelKind, setSidePanelKind] = ne.useState(null),
-    [promptDialogState, setPromptDialogState] = ne.useState(null);
+    [sidePanelKind, setAnySidePanelKind] = ne.useState(null),
+    [promptDialogState, setPromptDialogState] = ne.useState(null),
+    // Every route to a dialog or panel ends here (ribbon, shortcuts, cell menu, the grid), so a
+    // feature the host switched off cannot be opened by any of them.
+    setActiveDialogMode = ne.useCallback(
+      (mode) => {
+        (mode === null || !featureGate || featureGate.allowsMode(mode)) &&
+          setAnyDialogMode(mode);
+      },
+      [featureGate],
+    ),
+    setSidePanelKind = ne.useCallback(
+      (kind) => {
+        (kind === null || !featureGate || featureGate.allowsPanel(kind)) &&
+          setAnySidePanelKind(kind);
+      },
+      [featureGate],
+    );
   return {
     isWorkbookHealthDialogOpen,
     setIsWorkbookHealthDialogOpen,

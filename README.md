@@ -9,7 +9,7 @@
 Ledgerglass is a React spreadsheet with an Excel-style ribbon, formula bar, grid and sheet tabs, and 395 worksheet functions calculated in the browser. Use it four ways:
 
 - **Run it** as a standalone application: one HTML file, a static site, or a Docker container.
-- **Embed it** in your own React application as a component, or use its model as a library in Node: 169 documented exports.
+- **Embed it** in your own React application as a component, or use its model as a library in Node: 172 documented exports.
 - **Connect it to an LLM**: an assistant that proposes changes for review (on your own endpoint or an AG-UI agent), an MCP server for one approved selection, and AG-UI / A2UI support so an agent can show a workbook itself.
 - **Connect it to your data**: a server-side gateway that offers approved sources (files, JSON APIs, OData, SQLite, your own database driver) to the workbook.
 
@@ -139,7 +139,7 @@ The links below document supported behavior and its boundaries; a feature family
 | Assistant                | Chat built with assistant-ui, file staging/previews, history, Stop/Retry/Regenerate/Copy, selected-cell citations and explicit before/after proposal review                                                              |
 | LLM interoperability     | Local deterministic demo, provider-neutral HTTP, AG-UI and custom adapters, nine scoped MCP tools, and agent-rendered workbooks (AG-UI tool, A2UI component); proposals require human approval before cell changes       |
 | Collaboration            | Host-authorized shared editing contracts, conflict review, presence, discussions and offline recovery; production authority/storage/transport are host responsibilities                                                  |
-| Embedding and operations | React component and SDK (169 exports), a Node entry point, iframe embedding of the served application, parser workers, localization interfaces, diagnostics, stateless web container, Compose and Kubernetes templates   |
+| Embedding and operations | React component and SDK (172 exports), a Node entry point, iframe embedding of the served application, parser workers, localization interfaces, diagnostics, stateless web container, Compose and Kubernetes templates   |
 
 ## Embedding
 
@@ -162,6 +162,8 @@ export function Workbook() {
 
 See [Using Ledgerglass as a library](docs/LIBRARY.md) for the props and the assistant adapter contract, and [`examples/react-host`](examples/react-host) for a complete host with open, download and reset.
 
+A host can offer only part of the editor: `features={["tables", "charts"]}` turns on just those optional features, and `features={{ assistant: false }}` turns one off. Twenty areas can be switched, from the assistant and audit tools to charts, PivotTables and page layout; the core editor is always on. See [Choose the features](docs/LIBRARY.md#choose-the-features).
+
 ### As a library, in the browser or in Node
 
 The same package exports the workbook model: files, worksheets, cells, tables and pivots, rules and calculation. `@ledgerglass/workbook/node` is that model without the interface, plus file helpers that take a path:
@@ -178,7 +180,7 @@ console.log(calculateWorkbookValues(workbook).sheets.Budget.B4);
 await writeWorkbookFile(workbook, "budget.json");
 ```
 
-Every edit made through these functions advances the workbook's revision and adds an event to its log. The [API reference](docs/api/README.md) describes each function; [all exports](docs/api/exports.md) lists the 169 names on one page.
+Every edit made through these functions advances the workbook's revision and adds an event to its log. The [API reference](docs/api/README.md) describes each function; [all exports](docs/api/exports.md) lists the 172 names on one page.
 
 ### With your own data sources
 
@@ -373,7 +375,7 @@ Embedded-Workbook.html  Launcher for the embedded mode
 ## Documentation
 
 - **Library:** [docs/LIBRARY.md](docs/LIBRARY.md) (building and embedding the React component, and the assistant adapters).
-- **API reference:** [docs/api/README.md](docs/api/README.md) (the model API by area, edit recording and the Node entry), [docs/api/exports.md](docs/api/exports.md) (all 169 exports).
+- **API reference:** [docs/api/README.md](docs/api/README.md) (the model API by area, edit recording and the Node entry), [docs/api/exports.md](docs/api/exports.md) (all 172 exports).
 - **Examples:** [examples/](examples/README.md) (Node scripts, an MCP client, a React host, a data-source gateway and an AG-UI agent; all run in CI).
 - **External data sources:** [docs/SOURCES.md](docs/SOURCES.md) (the source protocol, a server-side gateway and connectors).
 - **Agents:** [docs/AGENT-UI.md](docs/AGENT-UI.md) (an agent showing a workbook through AG-UI or A2UI, and the assistant running on an AG-UI agent).

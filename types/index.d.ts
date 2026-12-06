@@ -301,8 +301,57 @@ export interface AuditWorkbookProps {
   workbookStore?: unknown;
   /** Adapter for external data sources, read through your gateway. See docs/SOURCES.md. */
   externalSourceAdapter?: ExternalSourceAdapter;
+  /**
+   * Which optional parts of the editor are on. Leave it out for all of them. An array turns on
+   * only the features named; an object turns off the features set to `false`. The core editor
+   * (grid, formulas, formatting, sheets, find, saving) is always on. See `workbookFeatures`.
+   */
+  features?: WorkbookFeatureSelection;
   [extra: string]: unknown;
 }
+
+/** An optional part of the editor that a host can switch off. */
+export type WorkbookFeatureName =
+  | "assistant"
+  | "audit"
+  | "charts"
+  | "pictures"
+  | "pivotTables"
+  | "tables"
+  | "conditionalFormatting"
+  | "dataValidation"
+  | "sortAndFilter"
+  | "dataPreparation"
+  | "connections"
+  | "dataModel"
+  | "analysis"
+  | "formulaAuditing"
+  | "extensions"
+  | "review"
+  | "protection"
+  | "pageLayout"
+  | "fileExchange"
+  | "versions";
+
+/** Only these features on (array), or everything on except those set to `false` (object). */
+export type WorkbookFeatureSelection =
+  | readonly WorkbookFeatureName[]
+  | Partial<Record<WorkbookFeatureName, boolean>>;
+
+/** Every feature a host can switch off, with a title and a description to show an integrator. */
+export const workbookFeatures: Readonly<
+  Record<WorkbookFeatureName, Readonly<{ title: string; description: string }>>
+>;
+
+/** The feature names, in a stable order. */
+export const workbookFeatureNames: readonly WorkbookFeatureName[];
+
+/**
+ * The features that a `features` value turns on. Throws a `TypeError` naming any unknown feature.
+ */
+export function resolveEnabledWorkbookFeatures(
+  features?: WorkbookFeatureSelection | null,
+): WorkbookFeatureName[];
 
 /** The editor. It fills its container, so give the container a height. */
 export const AuditWorkbook: ComponentType<AuditWorkbookProps>;

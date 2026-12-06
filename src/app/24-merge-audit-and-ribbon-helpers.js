@@ -2053,6 +2053,7 @@ function collectRibbonCommands(
   tabName,
   componentTypes,
   getDisabledReason,
+  isCommandHidden,
 ) {
   const commands = [];
   function mapCommandChildren(
@@ -2089,6 +2090,16 @@ function collectRibbonCommands(
         commandLabel)
       ) {
         commandLabel = commandLabel.replace(/ \(Ctrl\+[A-Z]\)$/, "");
+        // A command of a feature the host switched off is left out altogether.
+        if (isCommandHidden?.(commandLabel, tabName)) {
+          if (childElement.type !== componentTypes.group) return null;
+          // A group's dialog launcher: keep the group, drop the launcher.
+          return ne.cloneElement(
+            childElement,
+            { onDialog: undefined },
+            mapCommandChildren(props.children, locationLabel, inheritedLabel),
+          );
+        }
         const commandId = `${tabName}:${commands.length}`,
           reason = disabled ? getDisabledReason(commandLabel) : undefined;
         (commands.push({
@@ -2108,19 +2119,28 @@ function collectRibbonCommands(
                 })
               : (injectedProps = { commandId: commandId, reason: reason }));
       }
-      return ne.cloneElement(
-        childElement,
-        injectedProps,
-        props.children === undefined
-          ? undefined
-          : mapCommandChildren(
-              props.children,
-              locationLabel,
-              childElement.type === "label"
-                ? extractElementText(props.children)
-                : inheritedLabel,
-            ),
-      );
+      const commandCountBefore = commands.length,
+        mappedChildren =
+          props.children === undefined
+            ? undefined
+            : mapCommandChildren(
+                props.children,
+                locationLabel,
+                childElement.type === "label"
+                  ? extractElementText(props.children)
+                  : inheritedLabel,
+              );
+      // A group left with no commands, because its features are off, is not drawn. Its own
+      // dialog launcher, counted just above, goes with it.
+      if (
+        isCommandHidden &&
+        childElement.type === componentTypes.group &&
+        commands.length === commandCountBefore
+      ) {
+        commandLabel && commands.pop();
+        return null;
+      }
+      return ne.cloneElement(childElement, injectedProps, mappedChildren);
     });
   }
   return { content: mapCommandChildren(ribbonContent), commands: commands };

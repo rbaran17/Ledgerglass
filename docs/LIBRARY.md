@@ -43,19 +43,75 @@ export function Workbook() {
 
 Give the container a definite height: the editor fills it. With a height of `auto` all the way up (for example an unsized `#root`), the editor sizes itself from its full row count, which can exhaust the browser tab's memory.
 
-| Prop                           | Meaning                                                                               |
-| ------------------------------ | ------------------------------------------------------------------------------------- |
-| `initialWorkbook`              | The workbook to open. Change its `id` to switch documents. Omit for a blank workbook. |
-| `onChange(workbook)`           | Called after each in-memory change. It is not a durable-save acknowledgement.         |
-| `onWorkbookLoaded(workbook)`   | Called when a saved or imported workbook has been loaded.                             |
-| `onSelectionChange(selection)` | Called when the selected sheet or range changes.                                      |
-| `adapter`                      | The assistant adapter. Defaults to the local demonstration, which calls no model.     |
-| `actor`                        | Name recorded against edits. Defaults to `"Preparer"`.                                |
-| `readOnly`                     | Disables editing when `true`.                                                         |
-| `persistenceKey`               | Browser storage key for saving the workbook locally. Without it nothing is stored.    |
-| `workbookStore`                | Your own store, used in place of browser storage.                                     |
+| Prop                           | Meaning                                                                                     |
+| ------------------------------ | ------------------------------------------------------------------------------------------- |
+| `initialWorkbook`              | The workbook to open. Change its `id` to switch documents. Omit for a blank workbook.       |
+| `onChange(workbook)`           | Called after each in-memory change. It is not a durable-save acknowledgement.               |
+| `onWorkbookLoaded(workbook)`   | Called when a saved or imported workbook has been loaded.                                   |
+| `onSelectionChange(selection)` | Called when the selected sheet or range changes.                                            |
+| `adapter`                      | The assistant adapter. Defaults to the local demonstration, which calls no model.           |
+| `actor`                        | Name recorded against edits. Defaults to `"Preparer"`.                                      |
+| `readOnly`                     | Disables editing when `true`.                                                               |
+| `persistenceKey`               | Browser storage key for saving the workbook locally. Without it nothing is stored.          |
+| `workbookStore`                | Your own store, used in place of browser storage.                                           |
+| `features`                     | Which optional parts of the editor are on. See [Choose the features](#choose-the-features). |
 
 `externalSourceAdapter` connects the Data > Connections & Refresh dialog to sources your server offers; see [External data sources](SOURCES.md). The component accepts further props for linked workbooks, consolidation and extensions. They are listed in the parameter list of `MainWorksheetEditor` in `src/app/56-main-worksheet-editor.js`; they work, but they are not documented here because their contracts were not recovered in full.
+
+## Choose the features
+
+A host does not have to offer everything. The `features` prop turns optional parts of the editor on or off. Leave it out and every feature is on.
+
+```jsx
+// Only these optional features, on top of the core editor:
+<AuditWorkbook features={["tables", "sortAndFilter", "charts"]} />
+
+// Everything except these:
+<AuditWorkbook features={{ assistant: false, audit: false, extensions: false }} />
+
+// The core editor alone:
+<AuditWorkbook features={[]} />
+```
+
+The **core** is always on and is not a feature: the grid, editing, formulas and the function list, formatting and number formats, rows, columns and sheets, find and replace, names, freeze and split panes, zoom, undo, notes, and opening and saving the workbook's own data.
+
+| Name                    | Feature                  | What it covers                                                                                                                                      |
+| ----------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assistant`             | AI assistant             | The assistant side panel and its buttons. Without it no assistant adapter is called.                                                                |
+| `audit`                 | Audit tools              | Audit checks, pattern checks, the aging schedule, risk screening, mark reviewed and the audit example workbook.                                     |
+| `charts`                | Charts                   | Inserting and editing charts.                                                                                                                       |
+| `pictures`              | Pictures and shapes      | Inserting and editing pictures and shapes.                                                                                                          |
+| `pivotTables`           | PivotTables              | Creating PivotTables and exploring their cells.                                                                                                     |
+| `tables`                | Tables                   | Structured tables, Format as Table and table queries.                                                                                               |
+| `conditionalFormatting` | Conditional formatting   | The conditional formatting rules manager.                                                                                                           |
+| `dataValidation`        | Data validation          | Creating and editing validation rules. Existing rules are still enforced.                                                                           |
+| `sortAndFilter`         | Sort and filter          | Custom sort, quick sorts, column filters and the filter bar.                                                                                        |
+| `dataPreparation`       | Data preparation         | Append and join, transformation recipes, remove duplicates, text to columns, text clean-up, and clean and reshape.                                  |
+| `connections`           | External data and links  | Get Data, connections and refresh, import sources and links to other workbooks.                                                                     |
+| `dataModel`             | Data model               | The relational data model and its DAX measures.                                                                                                     |
+| `analysis`              | Analysis tools           | Scenarios, data tables, Goal Seek, Solver, data analysis, and consolidation and subtotals.                                                          |
+| `formulaAuditing`       | Formula auditing         | Trace precedents and dependents, the watch window, evaluate formula, the compatibility report and calculation options.                              |
+| `extensions`            | Add-ins and automation   | Add-ins and custom functions, and the automation and scripts review.                                                                                |
+| `review`                | Review tools             | Comments, hyperlinks, spelling, workbook comparison and the change history panel.                                                                   |
+| `protection`            | Sheet protection         | Protecting and unprotecting a sheet. An existing protection still applies.                                                                          |
+| `pageLayout`            | Page layout and printing | Themes, margins, orientation, paper size, print area and titles, page breaks, fit to page, print preview and PDF.                                   |
+| `fileExchange`          | Excel and CSV exchange   | Opening another workbook file, Save as Excel, CSV export, report outputs and format conversion. Saving the workbook's own data is always available. |
+| `versions`              | Versions and properties  | Version history, templates and workbook properties.                                                                                                 |
+
+A feature that is off is **absent, not greyed out**:
+
+- Its commands are left out of the ribbon, the File menu and the cell menu. A ribbon group or tab with nothing left in it is not drawn.
+- Its dialogs and panels cannot be opened by any route, including keyboard shortcuts.
+- Workbook content that depends on it is kept and still shown. With `charts` off, a workbook's charts still display; with `dataValidation` off, existing rules are still enforced. Only the tools to create or change them are removed.
+
+Two things it does **not** do:
+
+- It does not make the download smaller. The code for a feature that is off is still in the bundle.
+- It is not access control. It decides what the interface offers; a workbook opened in the editor is still fully in the browser. Enforce who may see or change data on your server.
+
+A name that is not a feature throws a `TypeError` that lists the valid names, so a typing mistake is not silently ignored. `workbookFeatures` gives each feature's title and description, for building your own settings screen; `resolveEnabledWorkbookFeatures(features)` returns the names a value turns on.
+
+To try a combination without writing a host, open the standalone application with `?features=tables,charts` (only those) or `?without=assistant,audit` (all but those).
 
 ## Connect a model
 

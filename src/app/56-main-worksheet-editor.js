@@ -100,6 +100,7 @@ import { ConnectionStatusNotice } from "./22-themes-and-cell-styles.js";
 
 import { useCalculationRun } from "./24-merge-audit-and-ribbon-helpers.js";
 import { dockedToolModes } from "./docked-tools.js";
+import { createWorkbookFeatureGate } from "./workbook-features.js";
 
 import { AnalysisSnapshotNotice } from "./38-data-analysis-dialog.js";
 
@@ -212,13 +213,21 @@ function MainWorksheetEditor({
   onPersistenceStateChange,
   externalProposal,
   onExternalProposalStaged,
+  features,
 }) {
+  // Which optional parts of the editor the host switched on (see workbook-features.js). Keyed on
+  // the value, so a host may pass a new array or object on every render.
+  const featuresKey = JSON.stringify(features ?? null),
+    featureGate = ne.useMemo(
+      () => createWorkbookFeatureGate(features),
+      [featuresKey],
+    );
   const defaultDiagnosticsMonitor = ne.useMemo(
       () => createWorkbookDiagnosticsMonitor(),
       [],
     ),
     activeReliabilityMonitor = reliability ?? defaultDiagnosticsMonitor,
-    dialogState = useDialogState(),
+    dialogState = useDialogState(featureGate),
     saveWarningDelayMs =
       Number.isFinite(saveWarningMs) &&
       saveWarningMs >= 1 &&
@@ -2215,7 +2224,9 @@ function MainWorksheetEditor({
           {
             ...selectionState.contextMenuState,
             label: `${selectionState.contextMenuState.kind === "cell" ? "Cells" : selectionState.contextMenuState.kind === "row" ? "Rows" : "Columns"} ${selectionState.activeSelectionRange}`,
-            actions: contextMenuActions,
+            actions: contextMenuActions.filter(
+              (action) => !featureGate.hidesCommand(action.name),
+            ),
             workbook: activeWorkbook,
             selection: `${activeSheet.id}:${selectionAreas.join(";")}`,
             onClose: closeContextMenu,
@@ -2462,6 +2473,7 @@ function MainWorksheetEditor({
             "data-ui-label": "Import workbook file",
           }),
           i.jsx(EditorRibbonBar, {
+            featureGate,
             viewAndSelectionActions,
             cellEditActions,
             navigationActions,
