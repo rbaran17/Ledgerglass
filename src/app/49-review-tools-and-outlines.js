@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import i from "react/jsx-runtime";
 import ne from "react";
+import { DockedToolContext, useToolInitialFocus } from "./docked-tools.js";
 import {
   setOutlineGroupCollapsed,
   removeOutlineGroup,
@@ -517,7 +518,8 @@ function ReviewToolsPanel(props) {
   const { text, language } = useWorkbookMessages(),
     titleId = ne.useId(),
     dialogRef = ne.useRef(null),
-    onCloseRef = ne.useRef(props.onClose);
+    onCloseRef = ne.useRef(props.onClose),
+    isDocked = !!ne.useContext(DockedToolContext);
   onCloseRef.current = props.onClose;
   const baselineRef = ne.useRef({
       id: props.workbook.id,
@@ -593,15 +595,9 @@ function ReviewToolsPanel(props) {
       !anchorSheet ||
       !!anchorSheet.protection?.enabled,
     actorName = props.actor?.trim() || "Reviewer";
-  ne.useEffect(() => {
-    const activeElement = document.activeElement;
-    return (
-      dialogRef.current?.querySelector("button:not(:disabled)")?.focus(),
-      () => {
-        activeElement?.isConnected && activeElement.focus();
-      }
-    );
-  }, []);
+  useToolInitialFocus(() =>
+    dialogRef.current?.querySelector("button:not(:disabled)"),
+  );
   const applyReviewChange = (buildNextWorkbook, changeLabel) => {
       try {
         if ((setErrorMessage(""), props.readOnly))
@@ -658,14 +654,14 @@ function ReviewToolsPanel(props) {
       className: "rv-dialog",
       ref: dialogRef,
       role: "dialog",
-      "aria-modal": "true",
+      "aria-modal": isDocked ? "false" : "true",
       "aria-labelledby": `${titleId}-title`,
       onKeyDown: (event) => {
         if (
           (event.stopPropagation(),
           event.key === "Escape" &&
             (event.preventDefault(), onCloseRef.current()),
-          event.key === "Tab")
+          event.key === "Tab" && !isDocked)
         ) {
           const focusableElements = [
               ...(dialogRef.current?.querySelectorAll(

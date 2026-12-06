@@ -13958,6 +13958,23 @@ body:has(> #root > .lg-app) {
   box-shadow: none;
   overflow: auto;
 }
+/* The part of a docked tool that scrolls takes the spare height, so its buttons sit at the foot. */
+.lg-app .lg-tool-dock .wt-dialog > .wt-body,
+.lg-app .lg-tool-dock .cs-dialog > form,
+.lg-app .lg-tool-dock .cs-dialog .cs-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+}
+.lg-app .lg-tool-dock .wt-dialog > .wt-body {
+  align-content: start;
+  grid-auto-rows: max-content;
+}
+/* As a dialog the rule form scrolls in a short box of its own; the dock has the height for it. */
+.lg-app .lg-tool-dock .wt-dialog > .wt-body fieldset {
+  max-height: none;
+  overflow: visible;
+}
 @media (max-width: 800px) {
   .lg-app .lg-tool-dock {
     position: absolute;

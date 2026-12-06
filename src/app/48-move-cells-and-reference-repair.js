@@ -14,6 +14,7 @@ import {
 import { X, ArrowRight } from "lucide-react";
 import i from "react/jsx-runtime";
 import ne from "react";
+import { DockedToolContext } from "./docked-tools.js";
 import { workbookLimits } from "./02-text-and-financial-functions.js";
 import {
   summarizeNumberFormat,
@@ -1256,7 +1257,9 @@ function M4e(props) {
   const { text, language } = useWorkbookMessages(),
     titleId = ne.useId(),
     dialogRef = ne.useRef(null),
-    onCloseRef = ne.useRef(props.onClose);
+    onCloseRef = ne.useRef(props.onClose),
+    dockedTool = ne.useContext(DockedToolContext),
+    isDocked = !!dockedTool;
   onCloseRef.current = props.onClose;
   const snapshotRef = ne.useRef({
       book: props.workbook.id,
@@ -1379,13 +1382,19 @@ function M4e(props) {
     };
   return (
     ne.useEffect(() => {
+      // Redrawn in the dock to follow the selection: leave focus where the user put it.
+      if (dockedTool && dockedTool.keepFocus) return;
       const activeElement = document.activeElement;
       return (
         dialogRef.current
           ?.querySelector('[role="option"][aria-selected="true"]')
           ?.focus(),
         () => {
-          activeElement?.isConnected && activeElement.focus();
+          // Docked, only hand focus back when nothing else has it.
+          (dockedTool &&
+            document.activeElement &&
+            document.activeElement !== document.body) ||
+            (activeElement?.isConnected && activeElement.focus());
         }
       );
     }, []),
@@ -1394,7 +1403,7 @@ function M4e(props) {
       children: i.jsxs("div", {
         className: "nf-dialog",
         role: "dialog",
-        "aria-modal": "true",
+        "aria-modal": isDocked ? "false" : "true",
         "aria-labelledby": `${titleId}-title`,
         ref: dialogRef,
         onKeyDown: (event) => {
@@ -1402,7 +1411,7 @@ function M4e(props) {
             (event.stopPropagation(),
             event.key === "Escape" &&
               (event.preventDefault(), onCloseRef.current()),
-            event.key === "Tab")
+            event.key === "Tab" && !isDocked)
           ) {
             const focusableElements = [
                 ...(dialogRef.current?.querySelectorAll(

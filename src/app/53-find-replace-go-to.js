@@ -4,7 +4,7 @@ import { Search, X } from "lucide-react";
 import i from "react/jsx-runtime";
 import ne from "react";
 import A2e from "react-dom";
-import { DockedToolContext } from "./24-merge-audit-and-ribbon-helpers.js";
+import { DockedToolContext } from "./docked-tools.js";
 import {
   maxRowHeight,
   workbookLimits,

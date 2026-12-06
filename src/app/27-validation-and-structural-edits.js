@@ -7,6 +7,7 @@ import { formatCellAddress } from "./04-cell-input-paste-and-fill.js";
 import { X } from "lucide-react";
 import i from "react/jsx-runtime";
 import ne from "react";
+import { DockedToolContext, useToolInitialFocus } from "./docked-tools.js";
 import { workbookLimits } from "./02-text-and-financial-functions.js";
 import {
   assertWorkbookStructureEditable,
@@ -75,14 +76,9 @@ function DataValidationDialog({
     ),
     [X$1, setValidationError] = ne.useState(""),
     [inspection, setInspection] = ne.useState(),
-    dialogRef = ne.useRef(null);
-  ne.useEffect(() => {
-    const activeElement = document.activeElement;
-    return (
-      dialogRef.current?.querySelector("button,input")?.focus(),
-      () => activeElement?.focus()
-    );
-  }, []);
+    dialogRef = ne.useRef(null),
+    isDocked = !!ne.useContext(DockedToolContext);
+  useToolInitialFocus(() => dialogRef.current?.querySelector("button,input"));
   const disabled = readOnly || !!sheet.protection?.enabled,
     runAndReportError = (action) => {
       setValidationError("");
@@ -171,7 +167,7 @@ function DataValidationDialog({
     onKeyDown: (event) => {
       if (
         (event.key === "Escape" && (event.stopPropagation(), onClose()),
-        event.key === "Tab")
+        event.key === "Tab" && !isDocked)
       ) {
         const focusableElements = [
             ...(dialogRef.current?.querySelectorAll(
@@ -191,10 +187,10 @@ function DataValidationDialog({
     children: i.jsxs("div", {
       className: "wt-dialog",
       role: "dialog",
-      "aria-modal": "true",
+      "aria-modal": isDocked ? "false" : "true",
       "aria-label": text("Data Validation"),
       ref: dialogRef,
-      style: { width: "min(760px, 100%)" },
+      style: isDocked ? undefined : { width: "min(760px, 100%)" },
       lang: language("Data Validation"),
       "data-ui-label": "Data Validation",
       children: [
