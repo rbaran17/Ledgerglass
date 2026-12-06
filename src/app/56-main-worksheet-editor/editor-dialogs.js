@@ -11,12 +11,60 @@ import {
   FormatCellsDialog,
 } from "../23-format-cells-and-conditional-formatting.js";
 import { ThemesAndCellStylesDialog } from "../22-themes-and-cell-styles.js";
+import { MergeCellsPreviewDialog } from "../24-merge-audit-and-ribbon-helpers.js";
 import {
   DockedToolContext,
   dockedToolModes,
-  MergeCellsPreviewDialog,
-} from "../24-merge-audit-and-ribbon-helpers.js";
+  selectionFollowingToolModes,
+} from "../docked-tools.js";
+import ne from "react";
 import ReactDom from "react-dom";
+
+/** A number per workbook value, so a change of workbook can be part of a React key. */
+const workbookSerials = new WeakMap();
+let lastWorkbookSerial = 0;
+function workbookSerial(workbook) {
+  let serial = workbookSerials.get(workbook);
+  serial === undefined &&
+    workbookSerials.set(workbook, (serial = ++lastWorkbookSerial));
+  return serial;
+}
+
+/**
+ * Draws a docked tool in the slot beside the grid. `followKey` changes when the tool has to be
+ * redrawn from scratch (its selection or workbook changed); the redrawn tool takes focus only if
+ * focus was already inside the dock, so working in the grid is never interrupted.
+ */
+function DockedToolHost({ dockElement, followKey, children }) {
+  const drawn = ne.useRef({ followKey: undefined, keepFocus: false });
+  if (drawn.current.followKey !== followKey)
+    drawn.current = {
+      followKey,
+      keepFocus:
+        drawn.current.followKey !== undefined &&
+        document.activeElement !== document.body &&
+        !dockElement.contains(document.activeElement),
+    };
+  const keepFocus = drawn.current.keepFocus,
+    contextValue = ne.useMemo(() => ({ keepFocus }), [keepFocus]);
+  // When the dock closes with focus inside it, focus would be left nowhere: give it to the grid.
+  ne.useEffect(() => {
+    const applicationRoot = dockElement.closest(".lg-app");
+    return () => {
+      setTimeout(() => {
+        (document.activeElement === document.body || !document.activeElement) &&
+          applicationRoot?.querySelector(".lg-grid-scroll")?.focus();
+      });
+    };
+  }, [dockElement]);
+  return ReactDom.createPortal(
+    i.jsx(DockedToolContext.Provider, {
+      value: contextValue,
+      children: i.jsx(ne.Fragment, { children }, followKey),
+    }),
+    dockElement,
+  );
+}
 import { M4e } from "../48-move-cells-and-reference-repair.js";
 import {
   OutlineToolsPanel,
@@ -127,17 +175,29 @@ function EditorDialogs({
   handleCalculationCompleted,
   toolDockElement,
 }) {
+  // Set while a docked tool applies a change, so that the "close" it asks for next is ignored.
+  const hasJustAppliedRef = ne.useRef(false);
   if (!dialogState.activeDialogMode) return null;
+  const isDockedTool = dockedToolModes.has(dialogState.activeDialogMode),
+    followsSelection = selectionFollowingToolModes.has(
+      dialogState.activeDialogMode,
+    );
   // A docked tool is drawn inside the work area, beside the grid, not over the application.
-  if (dockedToolModes.has(dialogState.activeDialogMode))
+  if (isDockedTool)
     return toolDockElement
-      ? ReactDom.createPortal(
-          i.jsx(DockedToolContext.Provider, {
-            value: true,
-            children: renderActiveDialog(),
-          }),
-          toolDockElement,
-        )
+      ? i.jsx(DockedToolHost, {
+          dockElement: toolDockElement,
+          followKey: followsSelection
+            ? [
+                dialogState.activeDialogMode,
+                activeSheet.id,
+                selectionAreas.join(","),
+                selectionState.activeCellAddress,
+                workbookSerial(activeWorkbook),
+              ].join("|")
+            : dialogState.activeDialogMode,
+          children: renderActiveDialog(),
+        })
       : null;
   return renderActiveDialog();
   function renderActiveDialog() {
@@ -154,6 +214,18 @@ function EditorDialogs({
         onClose: () => dialogState.setActiveDialogMode(null),
         onWorkbookChange: navigationActions.commitWorkbookEdit,
       };
+      // These tools close themselves after applying. Docked, they stay: the change redraws them
+      // on the new workbook, ready for the next selection.
+      if (followsSelection) {
+        dialogProps.onWorkbookChange = (...changeArguments) => {
+          hasJustAppliedRef.current = true;
+          setTimeout(() => (hasJustAppliedRef.current = false));
+          return navigationActions.commitWorkbookEdit(...changeArguments);
+        };
+        dialogProps.onClose = () => {
+          hasJustAppliedRef.current || dialogState.setActiveDialogMode(null);
+        };
+      }
       if (dialogState.activeDialogMode === "automation")
         return i.jsx(
           AutomationScriptsDialog,

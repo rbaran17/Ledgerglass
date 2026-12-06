@@ -98,10 +98,8 @@ import {
 
 import { ConnectionStatusNotice } from "./22-themes-and-cell-styles.js";
 
-import {
-  dockedToolModes,
-  useCalculationRun,
-} from "./24-merge-audit-and-ribbon-helpers.js";
+import { useCalculationRun } from "./24-merge-audit-and-ribbon-helpers.js";
+import { dockedToolModes } from "./docked-tools.js";
 
 import { AnalysisSnapshotNotice } from "./38-data-analysis-dialog.js";
 

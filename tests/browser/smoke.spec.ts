@@ -199,6 +199,69 @@ test("trace precedents follows the selected cell from the side", async ({ page }
   expect(errors).toEqual([]);
 });
 
+test("format cells stays beside the grid and follows the selection", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await open(page, "demo&temporary");
+  await cell(page, "E3").click();
+  await page.getByRole("button", { name: "Format Cells", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "Format Cells" });
+  await expect(panel).toHaveAttribute("aria-modal", "false");
+  await expect(panel).toContainText("Orders!E3");
+
+  // Selecting another cell redraws the panel for it and leaves focus in the grid.
+  await cell(page, "E5").click();
+  await expect(panel).toContainText("Orders!E5");
+  await expect(page.getByRole("grid").first()).toBeFocused();
+  await page.keyboard.type("32");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, "E5")).toHaveAttribute("aria-label", "E5 32");
+
+  // Applying a format changes the cell and keeps the panel open for the next one.
+  await cell(page, "E5").click();
+  await panel.getByRole("option", { name: "Currency" }).click();
+  await panel.getByRole("button", { name: "Apply format", exact: true }).click();
+  await expect(cell(page, "E5")).toHaveText("$32.00");
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole("option", { name: "Currency" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+
+  // Its close button closes it and focus goes back to the grid.
+  await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByRole("grid").first()).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test("validation and comments open beside the grid", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await open(page, "demo&temporary");
+  const docked = page.locator(".lg-tool-dock").getByRole("dialog");
+
+  await page.getByRole("tab", { name: "Data", exact: true }).click();
+  await page.getByRole("button", { name: "Data Validation", exact: true }).click();
+  await expect(docked).toHaveAccessibleName("Data Validation");
+  await expect(docked).toHaveAttribute("aria-modal", "false");
+  // The rule being written survives a look around the sheet.
+  const applyTo = docked.locator("fieldset input").first();
+  await expect(applyTo).toHaveValue("A1");
+  await applyTo.fill("J2:J21");
+  await cell(page, "C4").click();
+  await expect(applyTo).toHaveValue("J2:J21");
+  await docked.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(docked).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "Review", exact: true }).click();
+  await page.getByRole("button", { name: "Review Comments", exact: true }).click();
+  await expect(docked).toHaveAccessibleName("Comments & links");
+  await expect(docked).toHaveAttribute("aria-modal", "false");
+  await cell(page, "B4").click();
+  await expect(docked).toContainText("Orders!B4");
+  expect(await page.locator("[inert]").count()).toBe(0);
+  expect(errors).toEqual([]);
+});
+
 test("typed formulas evaluate and recalculate", async ({ page }) => {
   const errors = watchForErrors(page);
   await open(page, "temporary");
