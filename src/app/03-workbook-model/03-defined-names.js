@@ -35,6 +35,7 @@ import {
   closureAwareFunctionNames,
   evaluateClosureAwareFunction,
 } from "../02c-advanced-functions.js";
+import { advancedChartKinds } from "../02d-chart-layouts.js";
 
 function evaluateDefinedNameFunction(functionName, argRefs, evaluationContext) {
   if (!modernFunctionNames.includes(functionName))
@@ -2840,6 +2841,7 @@ const supportedChartKinds = [
   "waterfall",
   "histogram",
   "sparkline",
+  ...advancedChartKinds,
 ];
 
 function validateChartSettings(chartOptions) {
@@ -2859,6 +2861,7 @@ function validateChartSettings(chartOptions) {
           "includedRows",
           "histogramBins",
           "sparklineKind",
+          "quartileMethod",
         ].includes(chartOption),
     )) &&
     failWithMessage("Invalid or unknown chart settings.");
@@ -2886,6 +2889,10 @@ function validateChartSettings(chartOptions) {
         Number(chartOptions.histogramBins) > 50) &&
         failWithMessage("Choose 1 to 50 histogram bins."),
       (validatedSettings.histogramBins = Number(chartOptions.histogramBins))),
+    chartOptions.quartileMethod !== undefined &&
+      (["exclusive", "inclusive"].includes(String(chartOptions.quartileMethod)) ||
+        failWithMessage("Quartile method must be exclusive or inclusive."),
+      (validatedSettings.quartileMethod = chartOptions.quartileMethod)),
     chartOptions.sparklineKind !== undefined &&
       (["line", "column", "winLoss"].includes(
         String(chartOptions.sparklineKind),

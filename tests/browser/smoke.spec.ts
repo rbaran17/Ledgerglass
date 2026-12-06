@@ -706,3 +706,36 @@ test("assistant panel can be closed and reopened", async ({ page }) => {
   await expect(conversation.getByText(/Local deterministic demo/)).toHaveCount(1);
   expect(errors).toEqual([]);
 });
+
+test("the insert chart dialog draws the additional chart types and explains bad data", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await open(page, "demo&temporary");
+  await page.getByRole("button", { name: "By region" }).click();
+  await select(page, "A1:D5");
+  await page.getByRole("tab", { name: "Insert" }).click();
+  await page.getByRole("button", { name: "Recommended Charts" }).click();
+  const chartType = page.getByLabel("Chart type");
+  // Region by Orders, Units and Revenue: four categories and three series.
+  const expectedMarks: Record<string, number> = {
+    stackedColumn: 12,
+    percentBar: 12,
+    stackedArea: 3,
+    radar: 3,
+    boxWhisker: 3,
+    // Single-series kinds use the first series: one mark per region.
+    funnel: 4,
+    treemap: 4,
+    sunburst: 4,
+  };
+  for (const [kind, marks] of Object.entries(expectedMarks)) {
+    await chartType.selectOption(kind);
+    const chart = page.locator(`svg[data-chart-kind="${kind}"]`);
+    await expect(chart).toBeVisible();
+    await expect(chart.locator("[data-chart-mark]")).toHaveCount(marks);
+  }
+  // Bubble charts need a numeric X column; the Region column is text, so the dialog says why.
+  await chartType.selectOption("bubble");
+  await expect(page.getByText("bubble X values must be numeric").first()).toBeVisible();
+  await expect(page.locator('svg[data-chart-kind="bubble"]')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
