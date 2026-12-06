@@ -1,6 +1,7 @@
 import { formatCellValueForDisplay } from "./17-recipe-step-editors.js";
 import { X } from "lucide-react";
 import i from "react/jsx-runtime";
+import { DockedToolContext } from "./24-merge-audit-and-ribbon-helpers.js";
 import ne from "react";
 import {
   parseFormulaTree,
@@ -1654,7 +1655,8 @@ function CalculationInspectorDialog(props) {
   const { text, language } = useWorkbookMessages(),
     titleId = ne.useId(),
     dialogRef = ne.useRef(null),
-    onCloseRef = ne.useRef(props.onClose);
+    onCloseRef = ne.useRef(props.onClose),
+    isDocked = ne.useContext(DockedToolContext);
   onCloseRef.current = props.onClose;
   const [direction, setDirection] = ne.useState(
       props.initialDirection ?? "precedents",
@@ -1737,20 +1739,20 @@ function CalculationInspectorDialog(props) {
   return i.jsx("div", {
     className: "fi-backdrop",
     onMouseDown: (event) => {
-      event.target === event.currentTarget && props.onClose();
+      !isDocked && event.target === event.currentTarget && props.onClose();
     },
     children: i.jsxs("section", {
       ref: dialogRef,
       className: "fi-dialog",
       role: "dialog",
-      "aria-modal": "true",
+      "aria-modal": isDocked ? "false" : "true",
       "aria-labelledby": `${titleId}-title`,
       onKeyDown: (event) => {
         if (
           (event.stopPropagation(),
           event.key === "Escape" &&
             (event.preventDefault(), onCloseRef.current()),
-          event.key === "Tab")
+          event.key === "Tab" && !isDocked)
         ) {
           const focusableElements = [
               ...(dialogRef.current?.querySelectorAll(

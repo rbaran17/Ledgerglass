@@ -903,6 +903,19 @@ function createCalculationWorker() {
     throw (URL.revokeObjectURL(workerUrl), error);
   }
 }
+/**
+ * Tools that open docked beside the grid instead of over it, so the sheet stays visible and usable
+ * while they are open. A tool listed here must work without a backdrop and without trapping focus:
+ * it reads `DockedToolContext` and, when it is true, leaves `aria-modal` off and lets Tab leave.
+ */
+const dockedToolModes = new Set([
+  "search",
+  "goToSpecial",
+  "tracePrecedents",
+  "traceDependents",
+]);
+/** True for a tool rendered in the dock. */
+const DockedToolContext = ne.createContext(false);
 function useCalculationRun(
   activeWorkbook,
   calculationWorkerFactory,
@@ -2469,6 +2482,8 @@ function RibbonIconButton({
 
 export {
   useCalculationRun,
+  dockedToolModes,
+  DockedToolContext,
   MergeCellsPreviewDialog,
   buildSampleWorkbook,
   collectRibbonCommands,

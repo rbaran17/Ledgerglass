@@ -150,6 +150,55 @@ test("a merge that would hide values goes to the preview instead of acting", asy
   expect(errors).toEqual([]);
 });
 
+test("find opens beside the grid and the sheet stays usable", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await open(page, "demo&temporary");
+  await page.getByRole("button", { name: "Advanced Find", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "Find and Replace" });
+  await expect(panel).toBeVisible();
+
+  // Docked: nothing is covered or switched off, and the grid has given up the width.
+  await expect(panel).toHaveAttribute("aria-modal", "false");
+  await expect(page.locator("[inert]")).toHaveCount(0);
+  const panelBox = (await panel.boundingBox())!;
+  const gridBox = (await page.getByRole("grid").first().boundingBox())!;
+  expect(gridBox.x + gridBox.width).toBeLessThanOrEqual(panelBox.x + 1);
+
+  // The sheet can be edited while the panel is open.
+  await cell(page, "K2").click();
+  await page.keyboard.type("Desk lamp");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, "K2")).toHaveAttribute("aria-label", "K2 Desk lamp");
+  await expect(panel).toBeVisible();
+
+  // And the search sees that edit.
+  await panel.getByLabel("Find what").fill("Desk lamp");
+  await panel.getByRole("button", { name: "Find all", exact: true }).click();
+  await expect(panel).toContainText("6 matching cells.");
+
+  // Tab is not trapped in the panel; Escape inside it closes it and gives the width back.
+  await panel.getByLabel("Find what").focus();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator(".lg-tool-dock")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("trace precedents follows the selected cell from the side", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await open(page, "demo&temporary");
+  await page.getByRole("button", { name: "By region" }).click();
+  await cell(page, "D2").click();
+  await page.getByRole("tab", { name: "Formulas", exact: true }).click();
+  await page.getByRole("button", { name: "Trace Precedents", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "Inspect calculations" });
+  await expect(panel).toHaveAttribute("aria-modal", "false");
+  await expect(panel).toContainText("By region!D2");
+  await cell(page, "C3").click();
+  await expect(panel).toContainText("By region!C3");
+  expect(errors).toEqual([]);
+});
+
 test("typed formulas evaluate and recalculate", async ({ page }) => {
   const errors = watchForErrors(page);
   await open(page, "temporary");
