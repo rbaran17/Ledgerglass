@@ -241,6 +241,8 @@ export {
   parseReportRange,
   getWorkbookCalculation,
   getIsolatedCalculation,
+  canCalculateDirectly,
+  directCalculationLimits,
   updateConditionalFormatRules,
   summarizeValidationInspection,
   calculateWorkbookWithSettings,

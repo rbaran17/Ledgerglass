@@ -50,6 +50,40 @@ test("demo workbook calculates cross-sheet formulas", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a typed formula shows its result without a pending placeholder", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await open(page, "temporary");
+  await select(page, "B2");
+  await page.keyboard.type("40");
+  await page.keyboard.press("Enter");
+  // Record every text the grid shows from here on, including ones replaced within a frame or two.
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { __pendingSeen: string[] }).__pendingSeen = seen;
+    const note = () => {
+      if (document.querySelector('[role="grid"]')?.textContent?.includes("#PENDING!"))
+        seen.push("#PENDING!");
+    };
+    new MutationObserver(note).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    });
+  });
+  await page.keyboard.type("=B2*2+1");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, "B3")).toHaveAttribute("aria-label", "B3 81");
+  await select(page, "B2");
+  await page.keyboard.type("10");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, "B3")).toHaveAttribute("aria-label", "B3 21");
+  expect(
+    await page.evaluate(() => (window as unknown as { __pendingSeen: string[] }).__pendingSeen),
+  ).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test("typed formulas evaluate and recalculate", async ({ page }) => {
   const errors = watchForErrors(page);
   await open(page, "temporary");

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import {
+  canCalculateDirectly,
   createBlankWorkbook,
+  directCalculationLimits,
   getWorkbookCalculation,
   normalizeWorkbookInput,
 } from "../../src/app/03-workbook-model.js";
@@ -343,5 +345,39 @@ describe("TRUE and FALSE are the constants, never a defined name", () => {
       });
     expect(JSON.stringify(precedents("B1"))).not.toContain("G7");
     expect(JSON.stringify(precedents("B2"))).toContain("G7");
+  });
+});
+
+describe("where the editor calculates", () => {
+  const workbookWithRows = (rowCount, formula) => {
+    const blank = createBlankWorkbook("Sizes");
+    const cells = {};
+    for (let row = 1; row <= rowCount; row++) {
+      cells[`A${row}`] = { raw: row };
+      if (formula) cells[`B${row}`] = { raw: `=A${row}*2` };
+    }
+    return normalizeWorkbookInput({
+      ...blank,
+      sheets: [{ ...blank.sheets[0], cells }],
+    });
+  };
+
+  test("a small workbook is calculated on the page", () => {
+    expect(canCalculateDirectly(workbookWithRows(50, true))).toBe(true);
+  });
+
+  test("a workbook over the formula limit goes to the worker", () => {
+    const rows = directCalculationLimits.maxFormulas + 1;
+    expect(canCalculateDirectly(workbookWithRows(rows, true))).toBe(false);
+  });
+
+  test("a workbook over the filled-cell limit goes to the worker", () => {
+    const rows = directCalculationLimits.maxFilledCells + 1;
+    expect(canCalculateDirectly(workbookWithRows(rows, false))).toBe(false);
+  });
+
+  test("a workbook at the limits is still calculated on the page", () => {
+    const rows = directCalculationLimits.maxFormulas;
+    expect(canCalculateDirectly(workbookWithRows(rows, true))).toBe(true);
   });
 });

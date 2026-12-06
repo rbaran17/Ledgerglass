@@ -18,6 +18,7 @@ import {
   getCurrentCalculatorRecord,
   assertRangeCellBudget,
   getIsolatedCalculation,
+  canCalculateDirectly,
   findSheetOrThrow,
   carryCalculatorRecordForward,
   formatOccupiedRangeAddress,
@@ -913,7 +914,7 @@ function useCalculationRun(
         ? undefined
         : (calculationWorkerFactory ??
           (typeof Worker == "function" ? createCalculationWorker : undefined)),
-    workerSession = ne.useMemo(
+    availableWorkerSession = ne.useMemo(
       () =>
         resolvedWorkerFactory
           ? new CalculationWorkerSession(
@@ -923,6 +924,11 @@ function useCalculationRun(
           : undefined,
       [resolvedWorkerFactory, activeReliabilityMonitor],
     ),
+    // Small workbooks are calculated here, on the page: no #PENDING! between an edit and its result.
+    workerSession =
+      availableWorkerSession && !canCalculateDirectly(activeWorkbook)
+        ? availableWorkerSession
+        : undefined,
     [calculationVersion, setCalculationVersion] = ne.useState(0),
     completedHandlerRef = ne.useRef(handleCalculationCompleted);
   completedHandlerRef.current = handleCalculationCompleted;
@@ -966,7 +972,10 @@ function useCalculationRun(
       [activeWorkbook, workerSession, calculationVersion],
     );
   return (
-    ne.useEffect(() => () => workerSession?.dispose(), [workerSession]),
+    ne.useEffect(
+      () => () => availableWorkerSession?.dispose(),
+      [availableWorkerSession],
+    ),
     ne.useEffect(() => {
       if (!workerSession) return;
       const abortController = new AbortController(),

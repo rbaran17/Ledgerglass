@@ -1634,6 +1634,36 @@ function cU(workbook, report, values, calculationResult) {
     getValue
   );
 }
+/**
+ * Up to these sizes the editor calculates on the page, so a result is on screen as soon as an
+ * edit is committed. Larger workbooks are calculated in a worker, which can be stopped, and show
+ * #PENDING! until it replies.
+ */
+const directCalculationLimits = Object.freeze({
+  maxFormulas: 2000,
+  maxFilledCells: 20000,
+});
+const directCalculationDecisions = new WeakMap();
+function canCalculateDirectly(workbook) {
+  let decision = directCalculationDecisions.get(workbook);
+  if (decision === undefined) {
+    decision =
+      getCachedCalculationSnapshot(workbook).formulas.size <=
+      directCalculationLimits.maxFormulas;
+    for (
+      let sheetIndex = 0, filledCells = 0;
+      decision && sheetIndex < workbook.sheets.length;
+      sheetIndex++
+    )
+      for (const address in workbook.sheets[sheetIndex].cells)
+        if (++filledCells > directCalculationLimits.maxFilledCells) {
+          decision = false;
+          break;
+        }
+    directCalculationDecisions.set(workbook, decision);
+  }
+  return decision;
+}
 function getIsolatedCalculation(workbook) {
   const existingRecord = calculatorRecords.get(workbook);
   if (
@@ -2800,6 +2830,8 @@ export {
   parseReportRange,
   getWorkbookCalculation,
   getIsolatedCalculation,
+  canCalculateDirectly,
+  directCalculationLimits,
   updateConditionalFormatRules,
   summarizeValidationInspection,
   importedCacheEvidenceSchema,
