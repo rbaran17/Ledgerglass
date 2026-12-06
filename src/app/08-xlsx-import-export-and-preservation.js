@@ -94,6 +94,18 @@ import {
 } from "./03-workbook-model.js";
 
 import {
+  addExtendedPartsToPackage,
+  canWriteDynamicArrayFormula,
+  classifyArrayFormulaCells,
+  describeOutline,
+  findArrayFormulaCells,
+  maxOutlinedRows,
+  readDynamicArrayIndexes,
+  toDynamicArrayFormulaText,
+  toSpillReferenceFormulaText,
+} from "./06d-xlsx-outline-drawing-and-array-parts.js";
+
+import {
   inspectionSignatureCache,
   describeImportSource,
   readGeneratedTemplateBuffer,
@@ -699,50 +711,6 @@ function toExportedCellValue(cell) {
         : undefined
       : cell.value;
 }
-function classifyArrayFormula(xmlText, sheetName) {
-  const readAttribute = (tagText, attributeName) => {
-    const attributeValue = new RegExp(
-      `(?:^|\\s)${attributeName}\\s*=\\s*(["'])(.*?)\\1`,
-      "i",
-    ).exec(tagText)?.[2];
-    return attributeValue?.replace(
-      /&#(x[0-9a-f]+|[0-9]+);/gi,
-      (entityMatch, entityCode) =>
-        String.fromCodePoint(
-          entityCode[0].toLowerCase() === "x"
-            ? parseInt(entityCode.slice(1), 16)
-            : Number(entityCode),
-        ),
-    );
-  };
-  let cellAttributes;
-  for (const xmlMatch of xmlText.matchAll(
-    /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(\/?)(?:\w+:)?(c|f)\b([^>]*)>/gi,
-  )) {
-    if (!xmlMatch[2]) continue;
-    if (xmlMatch[2].toLowerCase() === "c") {
-      cellAttributes =
-        xmlMatch[1] || /\/\s*$/.test(xmlMatch[3]) ? undefined : xmlMatch[3];
-      continue;
-    }
-    if (
-      cellAttributes === undefined ||
-      xmlMatch[1] ||
-      readAttribute(xmlMatch[3], "t") !== "array"
-    )
-      continue;
-    const cellAddress = readAttribute(cellAttributes, "r") ?? "unknown address",
-      formulaRange = readAttribute(xmlMatch[3], "ref") ?? cellAddress,
-      arrayKindLabel =
-        readAttribute(cellAttributes, "cm") !== undefined
-          ? "Metadata-qualified Excel array formula (dynamic/legacy classification requires Excel metadata)"
-          : "Legacy CSE array formula";
-    throw new Error(
-      `${arrayKindLabel} at ${sheetName}!${cellAddress}, range ${formulaRange}. Import stopped before changing the workbook. Open the original in Excel and convert the array to ordinary supported formulas or an explicitly reviewed values snapshot, then import that copy. Fixed CSE ranges and Excel array metadata are not silently treated as dynamic spills.`,
-    );
-  }
-}
-
 const oue = unwrapDefaultExport(iue);
 
 const x7 = unwrapDefaultExport(lue);
@@ -1176,7 +1144,8 @@ function importXlsxWorkbook(bytes, importResult) {
     throw new Error(
       "Workbooks containing macros, ActiveX or embedded objects are not accepted. Save a clean XLSX copy first.",
     );
-  let expandedBytes = 0,
+  let metadataXml,
+    expandedBytes = 0,
     archiveError,
     entryCount = 0,
     completedEntries = 0,
@@ -1186,7 +1155,8 @@ function importXlsxWorkbook(bytes, importResult) {
     hiddenRowCount = 0,
     m = 0,
     hasInvalidFontSize = false;
-  const seenEntryNames = new Set(),
+  const arrayFormulaCells = {},
+    seenEntryNames = new Set(),
     unzipper = new Unzip((entry) => {
       if (
         (entryCount++,
@@ -1274,7 +1244,7 @@ function importXlsxWorkbook(bytes, importResult) {
                   (hasInvalidFontSize = true);
               }
             if (/^xl\/worksheets\//i.test(entry.name)) {
-              (classifyArrayFormula(xmlText, entry.name),
+              ((arrayFormulaCells[entry.name] = findArrayFormulaCells(xmlText)),
                 (m = parseWorksheetCells(xmlText, entry.name, m)),
                 /^xl\/worksheets\/[^/]+\.xml$/i.test(entry.name) &&
                   importResult.numericTokens.set(
@@ -1553,6 +1523,7 @@ function importXlsxWorkbook(bytes, importResult) {
                     "XLSX validation ranges exceed the 100,000-cell import budget. Narrow the validation area in the source workbook.",
                   );
               }
+            entry.name === "xl/metadata.xml" && (metadataXml = xmlText);
             if (entry.name === "xl/workbook.xml") {
               importResult.calculation = parseCalculationProperties(xmlText);
               const parsedNames = aP(xmlText);
@@ -1589,6 +1560,9 @@ function importXlsxWorkbook(bytes, importResult) {
   if (archiveError) throw archiveError;
   if (entryCount !== size || completedEntries !== size)
     throw new Error("The XLSX archive contains incomplete entries.");
+  const dynamicArrayIndexes = readDynamicArrayIndexes(metadataXml);
+  for (const [sheetPartName, arrayCells] of Object.entries(arrayFormulaCells))
+    classifyArrayFormulaCells(sheetPartName, arrayCells, dynamicArrayIndexes);
   const importWarnings = [
     xlsxExchangeSupportNotice,
     ...importResult.nameWarnings,
@@ -1904,9 +1878,8 @@ function applyHyperlinkXml(xlsxBytes, sheets) {
 }
 async function exportWorkbookToXlsx(workbook) {
   const xlsxWorkbookPackage = [
-    "Dynamic-array formulas are exported as ordinary anchor formulas without Excel dynamic-array metadata. Native JSON retains local spill behavior. Legacy CSE and metadata-qualified Excel arrays are identified and refused on import; convert a reviewed copy in Excel before importing. Independent Excel round-trip acceptance is required.",
     `Date calculations use the Gregorian ${normalizeDatePolicy(workbook.datePolicy).dateSystem} serial system, preserved in XLSX. Native JSON retains the explicit text-date order and calculation time zone; XLSX does not retain that policy or the calculation clock evidence. DATEVALUE/VALUE text interpretation and TODAY/NOW results may change in Excel. Export calculation evidence separately and review calendar-sensitive formulas.`,
-    "XLSX exported with supported values, formulas, styles and page layout. Keep native JSON for editable review history, outline groups, workbook links, pivots, charts, shapes and application metadata. Number formats may differ in Excel. External-action formulas are saved as text.",
+    "XLSX exported with supported values, formulas, styles, page layout, outline groups, dynamic-array formulas, pictures, shapes and column, bar, line, area, pie, donut, scatter and combo charts. Keep native JSON for editable review history, workbook links, PivotTables, histogram, waterfall and sparkline charts, and application metadata. Number formats may differ in Excel. External-action formulas are saved as text.",
   ];
   (workbook.styleCatalog ||
     workbook.sheets.some((sheet) =>
@@ -2082,7 +2055,24 @@ async function exportWorkbookToXlsx(workbook) {
     workbookInput,
     xlsxWorkbookPackage,
   );
-  for (const sheet of workbookInput.sheets) {
+  const outlineLayouts = workbookInput.sheets.map(describeOutline),
+    dynamicArrayAnchors = new Map(),
+    plainArrayFormulas = [];
+  if (
+    outlineLayouts.reduce(
+      (rowTotal, layout) => rowTotal + (layout.outlinedRowCount ?? 0),
+      0,
+    ) > maxOutlinedRows
+  ) {
+    for (const layout of outlineLayouts)
+      ((layout.rowRanges = []), layout.collapsedRows.clear());
+    xlsxWorkbookPackage.push(
+      "Row outline groups cover more than 100,000 rows in total, so their outline levels were not written to XLSX (column groups were, and rows hidden by collapsed groups stay hidden). Keep native JSON for the groups.",
+    );
+  }
+  for (const layout of outlineLayouts)
+    xlsxWorkbookPackage.push(...layout.warnings);
+  for (const [sheetIndex, sheet] of workbookInput.sheets.entries()) {
     const worksheet = excelWorkbook.addWorksheet(sheet.name, {
       state: sheet.veryHidden
         ? "veryHidden"
@@ -2092,6 +2082,9 @@ async function exportWorkbookToXlsx(workbook) {
       properties: {
         defaultRowHeight: defaultRowHeightOf(sheet) * 0.75,
         defaultColWidth: defaultColumnWidthOf(sheet) / 7,
+        ...(outlineLayouts[sheetIndex].hasGroups
+          ? { outlineProperties: { summaryBelow: true, summaryRight: true } }
+          : {}),
         ...(sheet.tabColor
           ? { tabColor: { argb: `FF${sheet.tabColor.slice(1)}` } }
           : {}),
@@ -2134,13 +2127,59 @@ async function exportWorkbookToXlsx(workbook) {
         (exchangeSchemaReport.caches.total++,
           exportedCellValue === undefined
             ? exchangeSchemaReport.caches.omitted++
-            : exchangeSchemaReport.caches.written++,
-          (worksheetCell.value = {
-            formula: cell.raw.slice(1),
+            : exchangeSchemaReport.caches.written++);
+        const spillRange = workbookWithSettings.getSpillRange?.(
+          sheet.id,
+          cellAddress,
+        );
+        if (spillRange && canWriteDynamicArrayFormula(cell.raw)) {
+          // A dynamic array: the formula with a spill range, and the spilled values in the cells
+          // it fills, which is how Excel stores one.
+          worksheetCell.value = {
+            formula: toDynamicArrayFormulaText(cell.raw.slice(1)),
+            shareType: "array",
+            ref: spillRange,
             ...(exportedCellValue !== undefined
               ? { result: exportedCellValue }
               : {}),
-          }));
+          };
+          dynamicArrayAnchors.set(sheetIndex, [
+            ...(dynamicArrayAnchors.get(sheetIndex) ?? []),
+            { address: cellAddress },
+          ]);
+          const spillRangeAddress = parseRangeAddress(spillRange);
+          for (
+            let spillRow = spillRangeAddress.firstRow;
+            spillRow <= spillRangeAddress.lastRow;
+            spillRow++
+          )
+            for (
+              let spillCol = spillRangeAddress.firstCol;
+              spillCol <= spillRangeAddress.lastCol;
+              spillCol++
+            ) {
+              const spillAddress = `${columnIndexToLetters(spillCol)}${spillRow + 1}`,
+                spilledValue =
+                  spillAddress === cellAddress
+                    ? undefined
+                    : toExportedCellValue(
+                        workbookWithSettings.getTypedValue(
+                          sheet.id,
+                          spillAddress,
+                        ),
+                      );
+              spilledValue !== undefined &&
+                (worksheet.getCell(spillAddress).value = spilledValue);
+            }
+        } else {
+          spillRange && plainArrayFormulas.push(`${sheet.name}!${cellAddress}`);
+          worksheetCell.value = {
+            formula: toSpillReferenceFormulaText(cell.raw.slice(1)),
+            ...(exportedCellValue !== undefined
+              ? { result: exportedCellValue }
+              : {}),
+          };
+        }
       } else
         ((worksheetCell.value = cell.raw),
           typeof cell.raw == "string" &&
@@ -2208,7 +2247,12 @@ async function exportWorkbookToXlsx(workbook) {
     (buildTableCellEntries(worksheet, sheet),
       serializeWorksheetRuleXml(worksheet, sheet),
       xlsxWorkbookPackage.push(
-        ...buildDrawingExportNotes(excelWorkbook, worksheet, sheet),
+        ...buildDrawingExportNotes(excelWorkbook, worksheet, {
+          ...sheet,
+          objects: sheet.objects?.filter(
+            (drawingObject) => drawingObject.kind === "picture",
+          ),
+        }),
       ),
       xlsxWorkbookPackage.push(
         ...updateSheetPageSetup(worksheet, sheet, workbookInput),
@@ -2239,6 +2283,29 @@ async function exportWorkbookToXlsx(workbook) {
       workbookInput.sheets,
     ),
   );
+  const extendedEntries = unzipSync(bytes);
+  (xlsxWorkbookPackage.push(
+    ...addExtendedPartsToPackage(extendedEntries, {
+      sheets: workbookInput.sheets,
+      outlines: outlineLayouts,
+      dynamicArrays: dynamicArrayAnchors,
+      getValue: (sheetId, address) =>
+        workbookWithSettings.getTypedValue(sheetId, address).value,
+    }),
+  ),
+    (bytes = zipSync(extendedEntries)));
+  const dynamicArrayCount = [...dynamicArrayAnchors.values()].reduce(
+    (total, anchors) => total + anchors.length,
+    0,
+  );
+  (dynamicArrayCount &&
+    xlsxWorkbookPackage.push(
+      `${dynamicArrayCount} dynamic-array formula(s) were written with Excel dynamic-array metadata, their spill range and their spilled values; Excel recalculates them when the file opens. Legacy CSE array formulas are still refused on import. Independent Excel round-trip acceptance is required.`,
+    ),
+    plainArrayFormulas.length &&
+      xlsxWorkbookPackage.push(
+        `${plainArrayFormulas.length} dynamic-array formula(s) (${plainArrayFormulas.slice(0, 5).join(", ")}${plainArrayFormulas.length > 5 ? ", ..." : ""}) use LET/LAMBDA-style functions or a quoted-sheet spill reference. They were written as ordinary anchor formulas without dynamic-array metadata; Excel may show them with implicit intersection until they are re-entered.`,
+      ));
   if (workbookInput.xlsxSource) {
     const retainedSource = requireRetainedXlsxSource(workbookInput);
     importXlsxWorkbook(retainedSource.bytes, createEmptyExportLedger());

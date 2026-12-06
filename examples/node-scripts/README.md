@@ -16,7 +16,7 @@ Budget values:
   B6: {"type":"number","value":0.6152268649064343}
 Wrote budget.xlsx
 Wrote budget.json
-XLSX warnings: 3
+XLSX warnings: 2
 ```
 
 ## 02 check formula errors
