@@ -10,6 +10,16 @@ import "./styles/workbook.css";
 /** The editor. Give its container a height; see docs/LIBRARY.md for the props. */
 export { WorkbookSyncBoundary as AuditWorkbook } from "./app/56-main-worksheet-editor.js";
 
+/**
+ * The optional parts of the editor a host can switch off with the `features` prop: their names,
+ * titles and descriptions, and the function that works out which are on. See docs/LIBRARY.md.
+ */
+export {
+  resolveEnabledWorkbookFeatures,
+  workbookFeatureNames,
+  workbookFeatures,
+} from "./app/workbook-features.js";
+
 /** Assistant adapters: the built-in local demonstration and one that calls your server. */
 export { Vj as localDemoAdapter } from "./app/55-external-source-refresh.js";
 export { createHttpAdapter } from "./integrations/http-adapter.js";

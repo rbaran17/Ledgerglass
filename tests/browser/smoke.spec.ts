@@ -358,6 +358,64 @@ test("docked conditional formatting and sort apply to the sheet", async ({ page 
   expect(errors).toEqual([]);
 });
 
+test("a host can switch optional features off", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await open(page, "demo&temporary&without=assistant,review,pageLayout");
+
+  // The assistant button, the Page Layout tab and the review commands are absent, not disabled.
+  await expect(page.getByRole("button", { name: "AI assistant" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Page Layout", exact: true })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Review", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Review Comments", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Spelling", exact: true })).toHaveCount(0);
+  // A feature that is still on, in the same tab, is untouched.
+  await expect(page.getByRole("button", { name: "Protect Sheet", exact: true })).toBeVisible();
+
+  // The cell menu loses the same entries.
+  await cell(page, "B3").click({ button: "right" });
+  const menu = page.getByRole("menu").last();
+  await expect(menu.getByRole("menuitem", { name: "Format Cells" })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Comments" })).toHaveCount(0);
+  await expect(menu.getByRole("menuitem", { name: "Link", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // The core editor works as before.
+  await select(page, "L2");
+  await page.keyboard.type("=1+2");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, "L2")).toHaveAttribute("aria-label", "L2 3");
+  expect(errors).toEqual([]);
+});
+
+test("a host can turn on only the features it names", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await open(page, "demo&temporary&features=sortAndFilter,charts");
+  const tabs = await page.getByRole("tablist", { name: "Ribbon tabs" }).getByRole("tab").allInnerTexts();
+  expect(tabs).toEqual(["Home", "Insert", "Formulas", "Data", "Review", "View"]);
+
+  await page.getByRole("tab", { name: "Data", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Custom Sort", exact: true })).toBeVisible();
+  for (const absent of ["Data Validation", "Solver", "Get Data", "Remove Duplicates", "Save as Excel"])
+    await expect(page.getByRole("button", { name: absent, exact: true })).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "Insert", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Recommended Charts", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "PivotTable", exact: true })).toHaveCount(0);
+
+  // The File menu keeps opening and saving the workbook's own data and drops the rest.
+  await page.getByRole("button", { name: "File", exact: true }).click();
+  const fileMenu = page.getByRole("menu", { name: "File" });
+  await expect(fileMenu.getByRole("menuitem", { name: /^Save workbook data/ })).toBeVisible();
+  await expect(fileMenu.getByRole("menuitem", { name: /^Save as Excel/ })).toHaveCount(0);
+  await expect(fileMenu.getByRole("menuitem", { name: /^Version history/ })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a mistyped feature name is reported instead of ignored", async ({ page }) => {
+  await page.goto("/?temporary&features=chart");
+  await expect(page.getByRole("alert")).toContainText("Unknown workbook feature: chart");
+});
+
 test("typed formulas evaluate and recalculate", async ({ page }) => {
   const errors = watchForErrors(page);
   await open(page, "temporary");

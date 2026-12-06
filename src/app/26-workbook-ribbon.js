@@ -146,6 +146,12 @@ function WorkbookRibbon(props) {
         () => document.removeEventListener("keydown", handleRibbonShortcut)
       );
     }, []));
+  // Commands of features the host switched off are left out of the ribbon and the File menu.
+  const featureGate = props.featureGate,
+    isCommandHidden = featureGate
+      ? (commandLabel, tabName) =>
+          featureGate.hidesCommand(commandLabel, tabName, text)
+      : undefined;
   const isDisabled = props.readOnly || props.busy,
     // Dropdown menus: an item that changes the sheet in one step, or one that opens the dialog.
     lockedReason = props.busy
@@ -1843,8 +1849,13 @@ function WorkbookRibbon(props) {
           tabLabel,
           ribbonComponents,
           getDisabledReason,
+          isCommandHidden,
         ),
       ]),
+    ),
+    // A tab whose every command belongs to a switched-off feature is not offered.
+    visibleTabs = Uh.filter(
+      (tabLabel) => commandsByTab[tabLabel].commands.length > 0,
     ),
     ribbonCommands = collectRibbonCommands(
       i.jsxs("div", {
@@ -2146,6 +2157,7 @@ function WorkbookRibbon(props) {
       "File",
       ribbonComponents,
       getDisabledReason,
+      isCommandHidden,
     ),
     quickAccessCommands = [
       {
@@ -2221,7 +2233,9 @@ function WorkbookRibbon(props) {
             commands: [
               ...quickAccessCommands,
               ...ribbonCommands.commands,
-              ...Uh.flatMap((ribbonTab) => commandsByTab[ribbonTab].commands),
+              ...visibleTabs.flatMap(
+                (ribbonTab) => commandsByTab[ribbonTab].commands,
+              ),
             ],
             onClose: () => setCommandDialogOpen(false),
             onLocate: onLocate,
@@ -2318,7 +2332,7 @@ function WorkbookRibbon(props) {
                   "aria-label": text("Ribbon tabs"),
                   lang: language("Ribbon tabs"),
                   "data-ui-label": "Ribbon tabs",
-                  children: Uh.map((tabTitle, tabIndex) =>
+                  children: visibleTabs.map((tabTitle, tabIndex) =>
                     i.jsx(
                       "button",
                       {
@@ -2353,9 +2367,9 @@ function WorkbookRibbon(props) {
                                 (tabIndex +
                                   (tabKeyEvent.key === "ArrowRight"
                                     ? 1
-                                    : Uh.length - 1)) %
-                                Uh.length;
-                              (selectTab(Uh[nextTabIndex]),
+                                    : visibleTabs.length - 1)) %
+                                visibleTabs.length;
+                              (selectTab(visibleTabs[nextTabIndex]),
                                 document
                                   .getElementById(`${ribbonId}-${nextTabIndex}`)
                                   ?.focus());
@@ -2365,8 +2379,10 @@ function WorkbookRibbon(props) {
                             ) {
                               tabKeyEvent.preventDefault();
                               const edgeTabIndex =
-                                tabKeyEvent.key === "Home" ? 0 : Uh.length - 1;
-                              (selectTab(Uh[edgeTabIndex]),
+                                tabKeyEvent.key === "Home"
+                                  ? 0
+                                  : visibleTabs.length - 1;
+                              (selectTab(visibleTabs[edgeTabIndex]),
                                 document
                                   .getElementById(`${ribbonId}-${edgeTabIndex}`)
                                   ?.focus());
@@ -2430,22 +2446,23 @@ function WorkbookRibbon(props) {
                       onClick: () => setCommandDialogOpen(true),
                     }),
                     i.jsx("span", { className: "xl-tabbar-divider" }),
-                    i.jsxs("button", {
-                      type: "button",
-                      className: "xl-ai-button",
-                      "aria-label": text("AI assistant"),
-                      onClick: () => props.onPanel("assistant"),
-                      lang: language("AI assistant"),
-                      "data-ui-label": "AI assistant",
-                      children: [
-                        i.jsx(Sparkles, { size: 15 }),
-                        i.jsx("span", {
-                          children: i.jsx(LocalizedText, {
-                            children: "AI Assistant",
+                    (!featureGate || featureGate.allowsPanel("assistant")) &&
+                      i.jsxs("button", {
+                        type: "button",
+                        className: "xl-ai-button",
+                        "aria-label": text("AI assistant"),
+                        onClick: () => props.onPanel("assistant"),
+                        lang: language("AI assistant"),
+                        "data-ui-label": "AI assistant",
+                        children: [
+                          i.jsx(Sparkles, { size: 15 }),
+                          i.jsx("span", {
+                            children: i.jsx(LocalizedText, {
+                              children: "AI Assistant",
+                            }),
                           }),
-                        }),
-                      ],
-                    }),
+                        ],
+                      }),
                   ],
                 }),
               ],
@@ -2456,7 +2473,7 @@ function WorkbookRibbon(props) {
               className: `xl-ribbon-body${isRibbonCollapsed && isRibbonPeekOpen ? " xl-ribbon-temporary" : ""}`,
               hidden: !isRibbonBodyVisible,
               role: "tabpanel",
-              "aria-labelledby": `${ribbonId}-${Uh.indexOf(activeTab)}`,
+              "aria-labelledby": `${ribbonId}-${visibleTabs.indexOf(activeTab)}`,
               children:
                 isRibbonBodyVisible &&
                 i.jsx(i.Fragment, {
