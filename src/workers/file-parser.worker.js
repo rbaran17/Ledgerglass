@@ -122,6 +122,7 @@ import {
   normalizeReviewMetadata,
   parseRangeAddress,
   validateFormulaWatches,
+  validateHyperlinkRecord,
   validateSavedWhatIfAnalyses,
   validateWorksheetFeatures,
 } from "../app/03-workbook-model/07-conditional-rules-worksheet-features.js";
@@ -3982,6 +3983,64 @@ function parseXlsxWorkbookPackage(bytes, parsedPackage) {
               hiddenRowIntervals.length &&
                 parsedPackage.hiddenRows.set(entry.name, hiddenRowIntervals);
             }
+            if (
+              parsedPackage.hyperlinks &&
+              /^xl\/worksheets\/[^/]+\.xml$/i.test(entry.name)
+            ) {
+              let sheetHyperlinks = [];
+              for (let hyperlinkMatch of xmlText.matchAll(
+                /<(?:\w+:)?hyperlink\b([^>]*)>/g,
+              )) {
+                if (sheetHyperlinks.length >= workbookLimits.maxCells) break;
+                let hyperlinkRef = getXmlAttribute(hyperlinkMatch[1], "ref"),
+                  relationId = getXmlAttribute(
+                    hyperlinkMatch[1],
+                    "(?:\\w+:)?id",
+                  ),
+                  location = getXmlAttribute(hyperlinkMatch[1], "location");
+                hyperlinkRef &&
+                  sheetHyperlinks.push({
+                    ref: decodeXmlEntities(hyperlinkRef),
+                    ...(relationId === undefined
+                      ? {}
+                      : { relationId: decodeXmlEntities(relationId) }),
+                    ...(location
+                      ? { location: decodeXmlEntities(location) }
+                      : {}),
+                  });
+              }
+              sheetHyperlinks.length &&
+                parsedPackage.hyperlinks.set(entry.name, sheetHyperlinks);
+            }
+            if (
+              parsedPackage.hyperlinkTargets &&
+              /^xl\/worksheets\/_rels\/[^/]+\.xml\.rels$/i.test(entry.name)
+            ) {
+              let relationshipTargets = new Map();
+              for (let relationshipMatch of xmlText.matchAll(
+                /<(?:\w+:)?Relationship\b([^>]*)>/g,
+              )) {
+                let relationId = getXmlAttribute(relationshipMatch[1], "Id"),
+                  relationshipTarget = getXmlAttribute(
+                    relationshipMatch[1],
+                    "Target",
+                  );
+                relationId !== undefined &&
+                  relationshipTarget !== undefined &&
+                  /\/hyperlink$/.test(
+                    getXmlAttribute(relationshipMatch[1], "Type") ?? "",
+                  ) &&
+                  relationshipTargets.set(
+                    decodeXmlEntities(relationId),
+                    decodeXmlEntities(relationshipTarget),
+                  );
+              }
+              relationshipTargets.size &&
+                parsedPackage.hyperlinkTargets.set(
+                  entry.name,
+                  relationshipTargets,
+                );
+            }
             if (entry.name === "xl/workbook.xml")
               for (let sheetMatch of xmlText.matchAll(
                 /<(?:\w+:)?sheet\b([^>]*)>/g,
@@ -4119,44 +4178,65 @@ function convertXlsxCellToRecord(
   xlsxWorkbookPackage = [],
   numericToken,
   isDate1904 = false,
+  linkedCell = {},
 ) {
   let addWarning = (warningMessage) => {
       xlsxWorkbookPackage.includes(warningMessage) ||
         xlsxWorkbookPackage.push(warningMessage);
     },
-    value = xlsxCell.value;
+    value = xlsxCell.value,
+    linkedFormula;
+  // The XLSX reader returns { text, hyperlink } for a cell that carries a
+  // link. `text` is the cell's own value with its own type (number, boolean,
+  // date, rich text, error), and a formula survives only on the cell model.
+  value &&
+    typeof value == "object" &&
+    !(value instanceof Date) &&
+    "hyperlink" in value &&
+    !("formula" in value) &&
+    !("sharedFormula" in value) &&
+    (linkedCell.onHyperlink?.(value.hyperlink),
+    typeof linkedCell.formula == "string" && linkedCell.formula
+      ? (linkedFormula = linkedCell.formula)
+      : linkedCell.sharedFormula &&
+        addWarning(
+          "A linked cell that reuses a formula from another cell was imported as its last calculated value. Re-enter the formula if the cell should keep calculating.",
+        ),
+    (value = value.text ?? null));
   if (
     value === null &&
+    linkedFormula === undefined &&
     !xlsxCell.note &&
     !Object.keys(xlsxCell.style ?? {}).length
   )
     return;
   let raw = null,
     literal;
-  typeof value == "string"
-    ? ((raw = value), raw.startsWith("=") && (literal = true))
-    : typeof value == "number" || typeof value == "boolean"
-      ? (raw = value)
-      : value instanceof Date
-        ? (raw =
-            numericToken !== undefined
-              ? Number(numericToken)
-              : dateToExcelSerial(value, isDate1904 ? "1904" : "1900"))
-        : value &&
-          typeof value == "object" &&
-          ("formula" in value || "sharedFormula" in value
-            ? ((raw = `=${xlsxCell.formula}`),
-              isExternalActionFormula(raw) && (literal = true))
-            : "richText" in value
-              ? (addWarning(
-                  "Rich-text runs are flattened to cell text; per-run formatting is not preserved.",
-                ),
-                (raw = value.richText
-                  .map((richTextRun) => richTextRun.text)
-                  .join("")),
-                raw.startsWith("=") && (literal = true))
-              : "hyperlink" in value
-                ? ((raw = value.text), raw.startsWith("=") && (literal = true))
+  linkedFormula !== undefined
+    ? ((raw = `=${linkedFormula}`),
+      isExternalActionFormula(raw) && (literal = true))
+    : typeof value == "string"
+      ? ((raw = value), raw.startsWith("=") && (literal = true))
+      : typeof value == "number" || typeof value == "boolean"
+        ? (raw = value)
+        : value instanceof Date
+          ? (raw =
+              numericToken !== undefined
+                ? Number(numericToken)
+                : dateToExcelSerial(value, isDate1904 ? "1904" : "1900"))
+          : value &&
+            typeof value == "object" &&
+            ("formula" in value || "sharedFormula" in value
+              ? ((raw = `=${xlsxCell.formula}`),
+                isExternalActionFormula(raw) && (literal = true))
+              : "richText" in value
+                ? (addWarning(
+                    "Rich-text runs are flattened to cell text; per-run formatting is not preserved.",
+                  ),
+                  (raw = value.richText
+                    .map((richTextRun) => richTextRun.text)
+                    .join("")),
+                  raw.startsWith("=") && (literal = true))
                 : "error" in value && (raw = value.error));
   let cellStyle = {};
   (xlsxCell.font?.bold && (cellStyle.bold = true),
@@ -4289,6 +4369,272 @@ function convertXlsxCellToRecord(
     ...(note ? { note: note } : {}),
   };
 }
+function listWorksheetHyperlinks(
+  xlsxMetadata,
+  sheetPath,
+  readerTargets,
+  cells,
+) {
+  let links = [],
+    skipped = [],
+    linkedAddresses = new Set(),
+    relationshipTargets = xlsxMetadata.hyperlinkTargets?.get(
+      (sheetPath ?? "").replace(/([^/]+)$/, "_rels/$1.rels"),
+    );
+  for (let entry of xlsxMetadata.hyperlinks?.get(sheetPath ?? "") ?? []) {
+    let rangeAddress;
+    try {
+      rangeAddress = parseRangeAddress(entry.ref.replace(/\$/g, ""));
+    } catch {
+      skipped.push({
+        ref: entry.ref,
+        reason: "The linked cell reference could not be read.",
+      });
+      continue;
+    }
+    let addresses = [],
+      rangeCellCount =
+        (rangeAddress.lastRow - rangeAddress.firstRow + 1) *
+        (rangeAddress.lastCol - rangeAddress.firstCol + 1);
+    if (rangeCellCount <= 4096)
+      for (let row = rangeAddress.firstRow; row <= rangeAddress.lastRow; row++)
+        for (
+          let col = rangeAddress.firstCol;
+          col <= rangeAddress.lastCol;
+          col++
+        )
+          addresses.push(`${columnIndexToLetters(col)}${row + 1}`);
+    else
+      for (let address of Object.keys(cells)) {
+        let cellPosition = parseRangeAddress(address);
+        cellPosition.firstRow >= rangeAddress.firstRow &&
+          cellPosition.firstRow <= rangeAddress.lastRow &&
+          cellPosition.firstCol >= rangeAddress.firstCol &&
+          cellPosition.firstCol <= rangeAddress.lastCol &&
+          addresses.push(address);
+      }
+    addresses = addresses.filter(
+      (address) => cells[address] && !linkedAddresses.has(address),
+    );
+    if (!addresses.length) {
+      skipped.push({
+        ref: entry.ref,
+        reason:
+          "The linked cell is empty, so there is nothing to attach the link to.",
+      });
+      continue;
+    }
+    for (let address of addresses) {
+      let target =
+        entry.relationId === undefined
+          ? undefined
+          : (relationshipTargets?.get(entry.relationId) ??
+            readerTargets.get(address));
+      if (entry.relationId !== undefined && target === undefined) {
+        skipped.push({
+          ref: address,
+          reason: "The link address is missing from the file.",
+        });
+        continue;
+      }
+      (linkedAddresses.add(address),
+        links.push({
+          address: address,
+          target: target,
+          location: entry.location,
+        }));
+    }
+  }
+  for (let [address, target] of readerTargets)
+    linkedAddresses.has(address) ||
+      !cells[address] ||
+      links.push({ address: address, target: target });
+  return { links: links, skipped: skipped };
+}
+function resolveImportedHyperlink(link, ownSheet, sheets) {
+  let target = link.target,
+    location = link.location;
+  // Some writers store an in-workbook link as a "#Sheet!A1" address.
+  typeof target == "string" &&
+    target.startsWith("#") &&
+    ((location = target.slice(1)), (target = undefined));
+  if (target !== undefined)
+    return validateHyperlinkRecord({
+      kind: "external",
+      url:
+        location && typeof target == "string" && !target.includes("#")
+          ? `${target}#${location}`
+          : target,
+    });
+  let locationMatch = /^(?:'((?:[^']|'')+)'|([^'!]+))!(.+)$/.exec(
+      String(location ?? "").trim(),
+    ),
+    sheetName =
+      locationMatch?.[1] !== undefined
+        ? locationMatch[1].replace(/''/g, "'")
+        : locationMatch?.[2],
+    cellReference = (locationMatch?.[3] ?? String(location ?? "").trim())
+      .replace(/\$/g, "")
+      .split(":")[0];
+  if (!/^[A-Za-z]{1,3}[1-9]\d*$/.test(cellReference))
+    throw Error(
+      "It points to a named range or another place that is not a worksheet cell.",
+    );
+  let targetSheet =
+    sheetName === undefined
+      ? ownSheet
+      : sheets.find(
+          (sheet) => sheet.name.toLowerCase() === sheetName.toLowerCase(),
+        );
+  if (!targetSheet)
+    throw Error(
+      `It points to the worksheet "${sheetName.slice(0, 60)}", which is not in this workbook.`,
+    );
+  return validateHyperlinkRecord({
+    kind: "internal",
+    sheetId: targetSheet.id,
+    address: cellReference,
+  });
+}
+function attachImportedHyperlinks(pendingHyperlinks, sheets, warnings) {
+  let droppedCount = 0,
+    droppedExamples = [],
+    reportDropped = (sheetName, reference, reason) => {
+      (droppedCount++,
+        droppedExamples.length < 8 &&
+          droppedExamples.push(
+            `${sheetName}!${String(reference).slice(0, 40)}: ${reason}`,
+          ));
+    };
+  for (let pending of pendingHyperlinks) {
+    let sheet = sheets[pending.sheetIndex];
+    for (let skippedLink of pending.skipped)
+      reportDropped(sheet.name, skippedLink.ref, skippedLink.reason);
+    for (let link of pending.links)
+      try {
+        sheet.cells[link.address].hyperlink = resolveImportedHyperlink(
+          link,
+          sheet,
+          sheets,
+        );
+      } catch (error) {
+        reportDropped(
+          sheet.name,
+          link.address,
+          error instanceof Error && error.message
+            ? error.message
+            : "The link is not supported.",
+        );
+      }
+  }
+  droppedCount &&
+    warnings.push(
+      `${droppedCount} cell link${droppedCount === 1 ? "" : "s"} could not be imported. The cell values were kept and only the links were left out. ${droppedExamples.join(" ")}${droppedCount > droppedExamples.length ? ` (${droppedCount - droppedExamples.length} more not listed.)` : ""}`,
+    );
+}
+const sheetRelationshipsPartPattern =
+    /^xl\/worksheets\/_rels\/[^/]+\.xml\.rels$/i,
+  commentRelationshipPattern =
+    /<(?:\w+:)?Relationship\b[^>]*\bType\s*=\s*["'][^"']*\/(comments|vmlDrawing)["'][^>]*>(?:\s*<\/(?:\w+:)?Relationship>)?/g;
+// The XLSX reader finds cell notes only at xl/commentsN.xml and
+// xl/drawings/vmlDrawingN.vml, addressed relatively from the worksheet. Other
+// writers place them elsewhere, which is valid; move such parts to the names
+// the reader expects so the notes are imported.
+function alignCommentPartNames(zipParts) {
+  let changed = false,
+    movedParts = new Map(),
+    plainTextChecked = new Set(),
+    nextPartNumber = 1,
+    claimPartName = (kind) => {
+      let partName;
+      do
+        partName =
+          kind === "comments"
+            ? `xl/comments${nextPartNumber++}.xml`
+            : `xl/drawings/vmlDrawing${nextPartNumber++}.vml`;
+      while (zipParts[partName]);
+      return partName;
+    };
+  for (let relationshipsPath of Object.keys(zipParts)) {
+    if (!sheetRelationshipsPartPattern.test(relationshipsPath)) continue;
+    let relationshipsXml = Ao(zipParts[relationshipsPath]),
+      alignedXml = relationshipsXml.replace(
+        commentRelationshipPattern,
+        (relationshipXml, kind) => {
+          let attributes = /<(?:\w+:)?Relationship\b([^>]*)>/.exec(
+              relationshipXml,
+            )[1],
+            targetAttribute = getXmlAttribute(attributes, "Target");
+          if (
+            targetAttribute === undefined ||
+            getXmlAttribute(attributes, "TargetMode") === "External"
+          )
+            return "";
+          let segments = [];
+          for (let segment of (targetAttribute.startsWith("/")
+            ? decodeXmlEntities(targetAttribute).slice(1)
+            : "xl/worksheets/" + decodeXmlEntities(targetAttribute)
+          ).split("/"))
+            segment === ".."
+              ? segments.pop()
+              : segment !== "." && segments.push(segment);
+          let partPath = segments.join("/"),
+            expectedTarget = `../${partPath.slice(3)}`;
+          let isAligned =
+            (kind === "comments"
+              ? /^xl\/comments\d+\.xml$/
+              : /^xl\/drawings\/vmlDrawing\d+\.vml$/
+            ).test(partPath) && targetAttribute === expectedTarget;
+          if (!isAligned && !zipParts[partPath] && !movedParts.has(partPath))
+            return "";
+          let alignedPath = isAligned ? partPath : movedParts.get(partPath);
+          alignedPath ||
+            ((alignedPath = claimPartName(kind)),
+            movedParts.set(partPath, alignedPath),
+            (zipParts[alignedPath] = zipParts[partPath]),
+            delete zipParts[partPath]);
+          if (
+            kind === "comments" &&
+            zipParts[alignedPath] &&
+            !plainTextChecked.has(alignedPath)
+          ) {
+            // A note stored as plain text has no run element; the reader
+            // only collects text from runs.
+            plainTextChecked.add(alignedPath);
+            let commentsXml = Ao(zipParts[alignedPath]),
+              commentsWithRuns = commentsXml.replace(
+                /(<(?:\w+:)?text\b[^>]*>\s*)(<(\w+:)?t\b[^>]*>[\s\S]*?<\/(?:\w+:)?t>)(\s*<\/(?:\w+:)?text>)/g,
+                (textXml, open, plainText, prefix = "", close) =>
+                  `${open}<${prefix}r>${plainText}</${prefix}r>${close}`,
+              );
+            commentsWithRuns !== commentsXml &&
+              ((zipParts[alignedPath] = za(commentsWithRuns)),
+              (changed = true));
+          }
+          return isAligned
+            ? relationshipXml
+            : relationshipXml.replace(
+                /(\sTarget\s*=\s*)(["'])[\s\S]*?\2/,
+                `$1"../${alignedPath.slice(3)}"`,
+              );
+        },
+      );
+    alignedXml !== relationshipsXml &&
+      ((zipParts[relationshipsPath] = za(alignedXml)), (changed = true));
+  }
+  return changed;
+}
+function removeCommentRelationships(zipParts) {
+  let changed = false;
+  for (let relationshipsPath of Object.keys(zipParts)) {
+    if (!sheetRelationshipsPartPattern.test(relationshipsPath)) continue;
+    let relationshipsXml = Ao(zipParts[relationshipsPath]),
+      strippedXml = relationshipsXml.replace(commentRelationshipPattern, "");
+    strippedXml !== relationshipsXml &&
+      ((zipParts[relationshipsPath] = za(strippedXml)), (changed = true));
+  }
+  return changed;
+}
 async function importWorkbookFile(file) {
   if (/\.xltx$/i.test(file.name)) return convertXltxTemplateFile(file);
   if (/\.json$/i.test(file.name)) {
@@ -4332,6 +4678,8 @@ async function importWorkbookFile(file) {
       columns: new Map(),
       sheetRelationships: new Map(),
       sheetNames: new Map(),
+      hyperlinks: new Map(),
+      hyperlinkTargets: new Map(),
     };
   if (fileBytes.byteLength > workbookLimits.maxFileBytes)
     throw new Error("XLSX files must be 10 MB or smaller.");
@@ -4350,12 +4698,29 @@ async function importWorkbookFile(file) {
     )),
       (workbookBytes = Rd(zipParts)));
   }
+  {
+    let zipParts = Nd(workbookBytes);
+    alignCommentPartNames(zipParts) && (workbookBytes = Rd(zipParts));
+  }
   try {
     await exceljsWorkbook.xlsx.load(workbookBytes);
   } catch {
-    throw new Error(
-      "The XLSX workbook contains corrupt or unsupported records. Open the original in Excel, repair it if needed, and save a clean XLSX copy.",
-    );
+    // Cell notes are the usual reason a sound workbook cannot be read. Try
+    // once more without them before refusing the file.
+    let zipParts = Nd(workbookBytes),
+      workbookWithoutNotes = new exceljsEsModule.default.Workbook();
+    try {
+      if (!removeCommentRelationships(zipParts)) throw Error();
+      await workbookWithoutNotes.xlsx.load(Rd(zipParts));
+    } catch {
+      throw new Error(
+        "The XLSX workbook contains corrupt or unsupported records. Open the original in Excel, repair it if needed, and save a clean XLSX copy.",
+      );
+    }
+    ((exceljsWorkbook = workbookWithoutNotes),
+      xlsxWorkbookPackage.push(
+        "The cell notes (comments) in this file could not be read and were left out. Values, formulas and formatting were imported; the notes remain in the original file.",
+      ));
   }
   if (
     exceljsWorkbook.worksheets.length !== xlsxMetadata.sheetNames.size ||
@@ -4370,7 +4735,8 @@ async function importWorkbookFile(file) {
     throw new Error("A workbook must have at least one sheet.");
   let populatedCellCount = 0,
     adjustedRowHeightCount = 0,
-    importedSheets = exceljsWorkbook.worksheets.map((worksheet) => {
+    pendingHyperlinks = [],
+    importedSheets = exceljsWorkbook.worksheets.map((worksheet, sheetIndex) => {
       let columnCount = Math.max(
         worksheet.columnCount,
         worksheet.columns?.length ?? 0,
@@ -4383,6 +4749,7 @@ async function importWorkbookFile(file) {
           `Worksheet ${worksheet.name} exceeds ${workbookLimits.maxRows} rows or ${workbookLimits.maxCols} columns.`,
         );
       let cells = {},
+        readerLinkTargets = new Map(),
         model = worksheet.model,
         rowHeights = {},
         sheetPath = xlsxMetadata.sheetRelationships.get(
@@ -4418,19 +4785,43 @@ async function importWorkbookFile(file) {
             sheetCell.master.address !== sheetCell.address
           )
             continue;
-          let cellRecord = convertXlsxCellToRecord(
-            sheetCell,
-            xlsxWorkbookPackage,
-            xlsxMetadata.numericTokens.get(sheetPath ?? "")?.get(cell.address),
-            !!exceljsWorkbook.properties.date1904,
-          );
+          let readerLinkTarget,
+            cellRecord = convertXlsxCellToRecord(
+              sheetCell,
+              xlsxWorkbookPackage,
+              xlsxMetadata.numericTokens
+                .get(sheetPath ?? "")
+                ?.get(cell.address),
+              !!exceljsWorkbook.properties.date1904,
+              {
+                formula: cell.formula,
+                sharedFormula: cell.sharedFormula,
+                onHyperlink: (linkTarget) => {
+                  readerLinkTarget = linkTarget;
+                },
+              },
+            );
           if (cellRecord) {
             if (++populatedCellCount > workbookLimits.maxCells)
               throw new Error("Workbook exceeds 100,000 populated cells.");
-            cells[sheetCell.address] = cellRecord;
+            ((cells[sheetCell.address] = cellRecord),
+              readerLinkTarget !== undefined &&
+                readerLinkTargets.set(sheetCell.address, readerLinkTarget));
           }
         }
       }
+      let worksheetHyperlinks = listWorksheetHyperlinks(
+        xlsxMetadata,
+        sheetPath,
+        readerLinkTargets,
+        cells,
+      );
+      (worksheetHyperlinks.links.length ||
+        worksheetHyperlinks.skipped.length) &&
+        pendingHyperlinks.push({
+          sheetIndex: sheetIndex,
+          ...worksheetHyperlinks,
+        });
       let frozenView = worksheet.views?.find((view) => view.state === "frozen"),
         hiddenCols = [];
       (worksheet.columns ?? []).forEach((column, columnIndex) => {
@@ -4552,6 +4943,11 @@ async function importWorkbookFile(file) {
       }
       return sheetRecord;
     });
+  attachImportedHyperlinks(
+    pendingHyperlinks,
+    importedSheets,
+    xlsxWorkbookPackage,
+  );
   (adjustedRowHeightCount &&
     xlsxWorkbookPackage.push(
       `${adjustedRowHeightCount} explicit row height(s) were adjusted to the supported ${21}\u2013${546} CSS-pixel range.`,

@@ -1822,11 +1822,91 @@ function applySheetRuleFlags(xlsxBytes, sheets) {
     zipSync(zipEntries)
   );
 }
+const hyperlinkRelationshipType =
+  "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+/**
+ * Writes the cell hyperlinks of each sheet into its worksheet part. The XLSX
+ * writer can only attach a link to a text cell, so the links are added to the
+ * finished package; that keeps the cell's own value, type and formula.
+ */
+function applyHyperlinkXml(xlsxBytes, sheets) {
+  if (
+    !sheets.some((sheet) =>
+      Object.values(sheet.cells).some((cell) => cell.hyperlink),
+    )
+  )
+    return xlsxBytes;
+  const zipEntries = unzipSync(xlsxBytes);
+  return (
+    sheets.forEach((sheet, sheetIndex) => {
+      const linkedCells = Object.entries(sheet.cells).filter(
+        ([, cell]) => cell.hyperlink,
+      );
+      if (!linkedCells.length) return;
+      const sheetPath = `xl/worksheets/sheet${sheetIndex + 1}.xml`,
+        relationshipsPath = `xl/worksheets/_rels/sheet${sheetIndex + 1}.xml.rels`;
+      let relationshipsXml = zipEntries[relationshipsPath]
+          ? strFromU8(zipEntries[relationshipsPath])
+          : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>',
+        relationshipNumber = 0;
+      const relationshipElements = [],
+        hyperlinkElements = [];
+      for (const [cellAddress, cell] of linkedCells) {
+        const hyperlink = cell.hyperlink;
+        if (hyperlink.kind === "internal") {
+          const targetSheet = sheets.find(
+            (candidate) => candidate.id === hyperlink.sheetId,
+          );
+          targetSheet &&
+            hyperlinkElements.push(
+              `<hyperlink ref="${cellAddress}" location="${escapeXmlAttribute(`'${targetSheet.name.replace(/'/g, "''")}'!${hyperlink.address}`)}"/>`,
+            );
+          continue;
+        }
+        let relationshipId;
+        do relationshipId = `rIdLink${++relationshipNumber}`;
+        while (relationshipsXml.includes(`"${relationshipId}"`));
+        (relationshipElements.push(
+          `<Relationship Id="${relationshipId}" Type="${hyperlinkRelationshipType}" Target="${escapeXmlAttribute(hyperlink.url)}" TargetMode="External"/>`,
+        ),
+          hyperlinkElements.push(
+            `<hyperlink xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ref="${cellAddress}" r:id="${relationshipId}"/>`,
+          ));
+      }
+      if (!hyperlinkElements.length) return;
+      relationshipElements.length &&
+        (zipEntries[relationshipsPath] = strToU8(
+          /<Relationships\b[^>]*\/>/.test(relationshipsXml)
+            ? relationshipsXml.replace(
+                /<Relationships\b([^>]*)\/>/,
+                (emptyElement, attributes) =>
+                  `<Relationships${attributes}>${relationshipElements.join("")}</Relationships>`,
+              )
+            : relationshipsXml.replace(
+                /<\/Relationships>/,
+                () => `${relationshipElements.join("")}</Relationships>`,
+              ),
+        ));
+      // CT_Worksheet places hyperlinks after dataValidations and before the
+      // print and drawing elements.
+      zipEntries[sheetPath] = strToU8(
+        strFromU8(zipEntries[sheetPath])
+          .replace(/<hyperlinks\b[^>]*(?:\/>|>[\s\S]*?<\/hyperlinks>)/g, "")
+          .replace(
+            /<(?:printOptions|pageMargins|pageSetup|headerFooter|rowBreaks|colBreaks|customProperties|cellWatches|ignoredErrors|smartTags|drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\b|<\/worksheet>/,
+            (insertionAnchor) =>
+              `<hyperlinks>${hyperlinkElements.join("")}</hyperlinks>${insertionAnchor}`,
+          ),
+      );
+    }),
+    zipSync(zipEntries)
+  );
+}
 async function exportWorkbookToXlsx(workbook) {
   const xlsxWorkbookPackage = [
     "Dynamic-array formulas are exported as ordinary anchor formulas without Excel dynamic-array metadata. Native JSON retains local spill behavior. Legacy CSE and metadata-qualified Excel arrays are identified and refused on import; convert a reviewed copy in Excel before importing. Independent Excel round-trip acceptance is required.",
     `Date calculations use the Gregorian ${normalizeDatePolicy(workbook.datePolicy).dateSystem} serial system, preserved in XLSX. Native JSON retains the explicit text-date order and calculation time zone; XLSX does not retain that policy or the calculation clock evidence. DATEVALUE/VALUE text interpretation and TODAY/NOW results may change in Excel. Export calculation evidence separately and review calendar-sensitive formulas.`,
-    "XLSX exported with supported values, formulas, styles and page layout. Keep native JSON for editable review history, outline groups, links, pivots, charts, shapes and application metadata. Number formats may differ in Excel. External-action formulas are saved as text.",
+    "XLSX exported with supported values, formulas, styles and page layout. Keep native JSON for editable review history, outline groups, workbook links, pivots, charts, shapes and application metadata. Number formats may differ in Excel. External-action formulas are saved as text.",
   ];
   (workbook.styleCatalog ||
     workbook.sheets.some((sheet) =>
@@ -1948,6 +2028,12 @@ async function exportWorkbookToXlsx(workbook) {
     workbookInput.definedNames?.length &&
       xlsxWorkbookPackage.push(
         "Defined-name formula text, workbook/worksheet scope and supported comments are preserved. Recalculation uses the supported local engine; relative, volatile and dynamic name formulas require independent Excel review.",
+      ),
+    workbookInput.sheets.some((sheet) =>
+      Object.values(sheet.cells).some((cell) => cell.hyperlink?.label),
+    ) &&
+      xlsxWorkbookPackage.push(
+        "Cell links are exported with their addresses. Separate link display text is kept in native JSON only; XLSX shows the cell's own value.",
       ),
     workbookInput.sheets.some((sheet) => sheet.delimitedSource) &&
       xlsxWorkbookPackage.push(
@@ -2142,9 +2228,12 @@ async function exportWorkbookToXlsx(workbook) {
   );
   const packageBytes = zipSync(packageEntries);
   let bytes = new Uint8Array(
-    applySheetRuleFlags(
-      applyPageBreakXml(
-        serializeWorksheetXml(packageBytes, workbookInput.sheets),
+    applyHyperlinkXml(
+      applySheetRuleFlags(
+        applyPageBreakXml(
+          serializeWorksheetXml(packageBytes, workbookInput.sheets),
+          workbookInput.sheets,
+        ),
         workbookInput.sheets,
       ),
       workbookInput.sheets,
