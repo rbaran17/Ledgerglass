@@ -6,7 +6,7 @@
 [![Live demo](https://img.shields.io/badge/live%20demo-open-4f46e5)](https://rbaran17.github.io/Ledgerglass/?demo)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Ledgerglass is a React spreadsheet with an Excel-style ribbon, formula bar, grid and sheet tabs, and 395 worksheet functions calculated in the browser. Use it four ways:
+Ledgerglass is a React spreadsheet with an Excel-style ribbon, formula bar, grid and sheet tabs, and 481 worksheet functions calculated in the browser. Use it four ways:
 
 - **Run it** as a standalone application: one HTML file, a static site, or a Docker container.
 - **Embed it** in your own React application as a component, or use its model as a library in Node: 172 documented exports.
@@ -127,7 +127,7 @@ The links below document supported behavior and its boundaries; a feature family
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Workbook lifecycle       | Create/open/save, sheet management, protection, revisions, undo/redo, recovery and concurrent-instance conflict handling                                                                                                 |
 | Familiar editing         | Keyboard navigation, multi-area selections, formula range selection, autocomplete after `=`, copy/cut/paste, fill, find/replace, freeze/split panes, outlines and row/column AutoFit                                     |
-| Formulas                 | 395 catalogued local function names; arithmetic, logic, lookup, text, date/calendar, financial, statistical/database families, dynamic arrays, names and reusable formulas within declared limits                        |
+| Formulas                 | 481 catalogued local function names; arithmetic, logic, lookup, text, date/calendar, financial, statistical/database families, dynamic arrays, names and reusable formulas within declared limits                        |
 | Calculation review       | Recalculation controls, dependency/error inspection, watches, evaluation steps, precision/date-system policies and bounded worker execution                                                                              |
 | Formatting and layout    | Cell/number styles, themes, conditional formatting, merges, pictures/shapes, page setup, print areas/titles, print preview and schedule PDF export                                                                       |
 | Tables and preparation   | Structured tables, calculated columns, safe sorting/filtering, saved views, validation, text cleanup/extraction, duplicate review, append/join and repeatable transformation recipes                                     |
