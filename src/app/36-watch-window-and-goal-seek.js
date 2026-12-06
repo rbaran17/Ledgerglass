@@ -3,6 +3,7 @@ import { buildCompositeKey } from "./11-local-workbook-store-and-versions.js";
 import { X } from "lucide-react";
 import i from "react/jsx-runtime";
 import ne from "react";
+import { DockedToolContext } from "./docked-tools.js";
 import { fingerprintCanonicalValue } from "./01-schemas-date-functions-and-validation.js";
 import { workbookLimits } from "./02-text-and-financial-functions.js";
 import {
@@ -422,13 +423,17 @@ function FormulaWatchWindow(props) {
       }
     }, [props.workbook, props.allowHidden, props.allowedSheetIds, checked]);
   ne.useEffect(() => {
+    if (dockedTool && dockedTool.keepFocus) return;
     const activeElement = document.activeElement;
     return (
       dialogRef.current
         ?.querySelector('[data-ui-label="Close Watch Window"]')
         ?.focus(),
       () => {
-        activeElement?.isConnected && activeElement.focus();
+        (dockedTool &&
+          document.activeElement &&
+          document.activeElement !== document.body) ||
+          (activeElement?.isConnected && activeElement.focus());
       }
     );
   }, []);
@@ -512,16 +517,19 @@ function FormulaWatchWindow(props) {
           ].sort(),
         ) &&
       (preview.request.kind !== "add" || previewSelectionKey === selectionKey);
+  // Drawn in the dock beside the grid (see docked-tools.js), or as a dialog.
+  const dockedTool = ne.useContext(DockedToolContext),
+    isDocked = !!dockedTool;
   return i.jsx("div", {
     className: "fw-backdrop",
     onMouseDown: (event) => {
-      event.target === event.currentTarget && props.onClose();
+      !isDocked && event.target === event.currentTarget && props.onClose();
     },
     children: i.jsxs("section", {
       ref: dialogRef,
       className: "fw-dialog",
       role: "dialog",
-      "aria-modal": "true",
+      "aria-modal": isDocked ? "false" : "true",
       "aria-labelledby": `${titleId}-title`,
       onKeyDown: (event) => {
         var lastFocusable, firstFocusable;
@@ -529,7 +537,7 @@ function FormulaWatchWindow(props) {
           (event.stopPropagation(),
           event.key === "Escape" &&
             (event.preventDefault(), onCloseRef.current()),
-          event.key === "Tab")
+          event.key === "Tab" && !isDocked)
         ) {
           const focusableElements = [
             ...(dialogRef.current?.querySelectorAll(

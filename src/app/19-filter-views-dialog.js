@@ -1,5 +1,6 @@
 import i from "react/jsx-runtime";
 import ne from "react";
+import { DockedToolContext } from "./docked-tools.js";
 import { normalizeDatePolicy } from "./01-schemas-date-functions-and-validation.js";
 import {
   buildFilterFacetValues,
@@ -380,13 +381,20 @@ function FilterViewsDialog(props) {
       ],
     });
   }
+  // Drawn in the dock beside the grid (see docked-tools.js), or as a dialog.
+  const dockedTool = ne.useContext(DockedToolContext),
+    isDocked = !!dockedTool;
   return (
     ne.useEffect(() => {
+      if (dockedTool && dockedTool.keepFocus) return;
       const activeElement = document.activeElement;
       return (
         dialogRef.current?.focus(),
         () => {
-          activeElement?.isConnected && activeElement.focus();
+          (dockedTool &&
+            document.activeElement &&
+            document.activeElement !== document.body) ||
+            (activeElement?.isConnected && activeElement.focus());
         }
       );
     }, []),
@@ -395,7 +403,7 @@ function FilterViewsDialog(props) {
       children: i.jsxs("section", {
         className: "lg-filter-dialog",
         role: "dialog",
-        "aria-modal": "true",
+        "aria-modal": isDocked ? "false" : "true",
         "aria-labelledby": titleId,
         ref: dialogRef,
         tabIndex: -1,
@@ -404,7 +412,7 @@ function FilterViewsDialog(props) {
           if (
             (event.stopPropagation(),
             event.key === "Escape" && (event.preventDefault(), props.onClose()),
-            event.key === "Tab")
+            event.key === "Tab" && !isDocked)
           ) {
             const focusableElements = [
               ...(dialogRef.current?.querySelectorAll(

@@ -1,6 +1,7 @@
 import { cloneStructuredValue } from "./11-local-workbook-store-and-versions.js";
 import i from "react/jsx-runtime";
 import ne from "react";
+import { DockedToolContext } from "./docked-tools.js";
 import { X } from "lucide-react";
 import {
   maxSelectionAreas,
@@ -703,13 +704,17 @@ function ThemesAndCellStylesDialog(props) {
       resetPreview());
   }
   ne.useEffect(() => {
+    if (dockedTool && dockedTool.keepFocus) return;
     const activeElement = document.activeElement;
     return (
       dialogRef.current
         ?.querySelector('[role="tab"][aria-selected="true"]')
         ?.focus(),
       () => {
-        activeElement?.isConnected && activeElement.focus();
+        (dockedTool &&
+          document.activeElement &&
+          document.activeElement !== document.body) ||
+          (activeElement?.isConnected && activeElement.focus());
       }
     );
   }, []);
@@ -719,20 +724,23 @@ function ThemesAndCellStylesDialog(props) {
   try {
     previewAppearance = resolveNamedStyleAppearance(definition, theme);
   } catch {}
+  // Drawn in the dock beside the grid (see docked-tools.js), or as a dialog.
+  const dockedTool = ne.useContext(DockedToolContext),
+    isDocked = !!dockedTool;
   return i.jsx("div", {
     className: "ts-backdrop",
     children: i.jsxs("div", {
       ref: dialogRef,
       className: "ts-dialog",
       role: "dialog",
-      "aria-modal": "true",
+      "aria-modal": isDocked ? "false" : "true",
       "aria-labelledby": `${dialogId}-title`,
       onKeyDown: (event) => {
         if (
           (event.stopPropagation(),
           event.key === "Escape" &&
             (event.preventDefault(), onCloseRef.current()),
-          event.key === "Tab")
+          event.key === "Tab" && !isDocked)
         ) {
           const focusableElements = Array.from(
               dialogRef.current?.querySelectorAll(
