@@ -1,0 +1,45 @@
+# Packaging for the Ledgerglass desktop application. See docs/DESKTOP.md.
+appId: io.github.rbaran17.ledgerglass
+productName: Ledgerglass
+copyright: Copyright © Ledgerglass contributors. MIT licence.
+directories:
+  output: release
+  buildResources: build
+files:
+  - main.mjs
+  - package.json
+  - web/**
+asar: true
+artifactName: Ledgerglass-${version}-${os}-${arch}.${ext}
+publish: null
+fileAssociations:
+  - ext: xlsx
+    name: Excel workbook
+    role: Editor
+  - ext: csv
+    name: Comma-separated values
+    role: Editor
+  - ext: tsv
+    name: Tab-separated values
+    role: Editor
+mac:
+  category: public.app-category.productivity
+  icon: build/icon.png
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  # Signing and notarization happen only when the certificate and Apple credentials are supplied
+  # through the environment (see docs/DESKTOP.md). Without them the build is unsigned.
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
