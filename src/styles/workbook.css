@@ -5326,10 +5326,12 @@ body:has(> #root > .lg-app) {
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  width: 61px;
+  /* As wide as its label needs: see .xl-command-label below. */
+  width: auto;
+  min-width: 46px;
   height: 75px;
-  gap: 5px;
-  padding: 3px 3px 2px;
+  gap: 4px;
+  padding: 3px 5px 2px;
   text-align: center;
   white-space: normal;
 }
@@ -5376,20 +5378,24 @@ body:has(> #root > .lg-app) {
   stroke-width: 1.4;
 }
 .xl-ribbon .xl-command-large .xl-command-label {
-  max-width: 100%;
+  /*
+   * A label breaks between words only, never inside one. It is as wide as its longest word, or
+   * 58px when the words are short, so "Format as Table" takes two lines and a long word such as
+   * "Recommended" widens the button instead of being hyphenated.
+   */
+  width: fit-content;
+  min-width: min-content;
+  max-width: 58px;
   white-space: normal;
   line-height: 14px;
-  overflow-wrap: anywhere;
-  -webkit-hyphens: auto;
-  hyphens: auto;
-}
-.lg-app:lang(de) .xl-command-large,
-.lg-app:lang(fr) .xl-command-large {
-  width: 88px;
+  overflow-wrap: normal;
+  -webkit-hyphens: manual;
+  hyphens: manual;
+  text-wrap: balance;
 }
 .xl-ribbon .xl-command-large .xl-command-chevron {
-  position: absolute;
-  bottom: 2px;
+  flex: none;
+  margin-top: -6px;
 }
 .xl-ribbon .xl-command-stack {
   display: flex;
@@ -5527,6 +5533,11 @@ body:has(> #root > .lg-app) {
 .xl-ribbon .xl-number-group {
   min-width: 133px;
 }
+/* Three rows (format list, Format Cells, quick formats) have to fit the 75px command area. */
+.xl-ribbon .xl-number-group .xl-group-commands {
+  padding-top: 1px;
+  gap: 1px;
+}
 .xl-ribbon .xl-number-group select {
   width: 128px;
 }
@@ -5554,15 +5565,10 @@ body:has(> #root > .lg-app) {
 }
 .xl-ribbon .xl-clipboard-group .xl-command-large {
   width: 42px;
-}
-.xl-ribbon .xl-styles-group .xl-command-large {
-  width: 61px;
+  min-width: 0;
 }
 .xl-ribbon .xl-cells-group .xl-command {
   gap: 5px;
-}
-.xl-ribbon .xl-editing-group .xl-command-large {
-  width: 50px;
 }
 .xl-ribbon .xl-gold-icon .xl-command-icon {
   color: #b78519;
