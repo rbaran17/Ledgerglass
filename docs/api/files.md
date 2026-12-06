@@ -42,7 +42,7 @@ function importWorkbookFile(
 ): Promise<{ workbook: Workbook; warnings: string[]; report: object }>;
 ```
 
-Reads an XLSX workbook. The result holds the workbook, a list of plain-language warnings about content the importer could not carry over, and a detailed report. Values, formulas, styles, page layout, outline groups, dynamic-array formulas, pictures, basic shapes and column, bar, line, area, pie, donut, scatter and combo charts are read; formulas are stored as typed and calculated by Ledgerglass. Charts built from layouts Ledgerglass cannot draw, other chart types, PivotTables and legacy (Ctrl+Shift+Enter) array formulas are not imported; each skipped chart is named in `warnings`, and a file with a legacy array formula is refused. It rejects with `FILE_TYPE` for an extension it does not accept and `FILE_INVALID` for content that is not an XLSX archive.
+Reads an XLSX workbook. The result holds the workbook, a list of plain-language warnings about content the importer could not carry over, and a detailed report. Values, formulas, styles, page layout, outline groups, dynamic-array formulas, pictures, basic shapes and column, bar, line, area, pie, donut, scatter, combo, stacked and 100% stacked column, bar and area, radar and bubble charts are read (a stacked Excel chart stays stacked); formulas are stored as typed and calculated by Ledgerglass. Charts built from layouts Ledgerglass cannot draw, other chart types, PivotTables and legacy (Ctrl+Shift+Enter) array formulas are not imported; each skipped chart is named in `warnings`, and a file with a legacy array formula is refused. It rejects with `FILE_TYPE` for an extension it does not accept and `FILE_INVALID` for content that is not an XLSX archive.
 
 ```js
 import { importWorkbookFile } from "@ledgerglass/workbook";
@@ -129,7 +129,7 @@ function exportWorkbookToXlsx(
 ): Promise<{ blob: Blob; warnings: string[]; report: object }>;
 ```
 
-Builds an XLSX file. `blob` has the XLSX media type. `warnings` always includes general notes on what XLSX does not keep (review history, PivotTable definitions, chart types other than the eight listed below, the date policy) and adds more when the workbook uses those features. Formulas are written as formulas. Outline groups (levels and collapsed state), pictures, basic shapes, column, bar, line, area, pie, donut, scatter and combo charts and dynamic-array formulas (written with Excel's dynamic-array metadata, their spill range and spilled values) are written to the file; anything partial, such as a chart that cannot be written, is named in `warnings`.
+Builds an XLSX file. `blob` has the XLSX media type. `warnings` always includes general notes on what XLSX does not keep (review history, PivotTable definitions, chart types other than the sixteen listed below, the date policy) and adds more when the workbook uses those features. Formulas are written as formulas. Outline groups (levels and collapsed state), pictures, basic shapes, column, bar, line, area, pie, donut, scatter, combo, stacked and 100% stacked column, bar and area, radar and bubble charts and dynamic-array formulas (written with Excel's dynamic-array metadata, their spill range and spilled values) are written to the file; anything partial, such as a chart that cannot be written, is named in `warnings`. Box and whisker, funnel, treemap and sunburst charts use Excel's newer chart format, which this export does not write, so each one is named in `warnings`.
 
 ```js
 const { blob, warnings } = await exportWorkbookToXlsx(workbook);
