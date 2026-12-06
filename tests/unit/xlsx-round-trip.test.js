@@ -1185,11 +1185,11 @@ describe("export warnings", () => {
       warning.startsWith("XLSX exported with supported values"),
     );
     expect(general).toBe(
-      "XLSX exported with supported values, formulas, styles, page layout, outline groups, dynamic-array formulas, pictures, shapes and column, bar, line, area, pie, donut, scatter, combo, stacked and 100% stacked column, bar and area, radar and bubble charts. Keep native JSON for editable review history, workbook links, PivotTables, every other chart type (including box and whisker, funnel, treemap and sunburst, which use a chart format this export does not write), and application metadata. Number formats may differ in Excel. External-action formulas are saved as text.",
+      "XLSX exported with supported values, formulas, styles, page layout, outline groups, dynamic-array formulas, pictures, shapes and column, bar, line, area, pie, donut, scatter, combo, stacked and 100% stacked column, bar and area, radar and bubble charts, and PivotTables with row, column and value fields (sum, count, average, min, max), grand totals and item filters. Keep native JSON for editable review history, workbook links, PivotTable features Excel cannot hold here (calculated fields, date grouping, field sorting, slicers, timelines, Show values as, distinct count), every other chart type (including box and whisker, funnel, treemap and sunburst, which use a chart format this export does not write), and application metadata. Number formats may differ in Excel. External-action formulas are saved as text.",
     );
   });
 
-  test("PivotTables are still reported as not kept, and no pivot part is written", async () => {
+  test("a supported PivotTable is written as pivot parts; one that cannot be written stays plain cells and is named", async () => {
     const book = dataWorkbook([]);
     const workbook = buildPivotTableOutput(book, {
       name: "ByMonth",
@@ -1199,9 +1199,27 @@ describe("export warnings", () => {
       values: [{ field: "Revenue", operation: "sum" }],
     });
     expect(workbook.sheets[1].pivots).toHaveLength(1);
-    const { parts, warnings } = await exportParts(workbook);
+    const written = await exportParts(workbook);
+    expect(
+      Object.keys(written.parts).filter((path) =>
+        /pivotTable|pivotCache/.test(path),
+      ),
+    ).toContain("xl/pivotTables/pivotTable1.xml");
+    expect(written.warnings.join("\n")).toMatch(
+      /1 PivotTable\(s\) \("ByMonth"\) were written as Excel PivotTables/,
+    );
+
+    const plainBook = dataWorkbook([]);
+    const plain = buildPivotTableOutput(plainBook, {
+      name: "Distinct",
+      source: { sheetId: plainBook.sheets[0].id, range: "A1:C5" },
+      rowFields: ["Month"],
+      columnFields: [],
+      values: [{ field: "Revenue", operation: "distinctCount" }],
+    });
+    const { parts, warnings } = await exportParts(plain);
     expect(warnings.join("\n")).toMatch(
-      /Native PivotTable definitions, slicers, timelines/,
+      /PivotTable "Distinct" on sheet "Distinct" was exported as plain cells without a PivotTable part: distinct count/,
     );
     expect(
       Object.keys(parts).filter((path) => /pivotTable|pivotCache/.test(path)),

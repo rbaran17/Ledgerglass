@@ -211,6 +211,10 @@ import {
   readSheetOutline,
   subtractIntervals,
 } from "../app/06d-xlsx-outline-drawing-and-array-parts.js";
+import {
+  importPivotTables,
+  markImportedPivotParts,
+} from "../app/06f-xlsx-pivot-parts.js";
 import { buildExternalSourceRefreshState } from "../app/03-workbook-model/05-formula-engine-and-name-operations.js";
 import { validateFreezePanes } from "../app/03-workbook-model/07-conditional-rules-worksheet-features.js";
 import {
@@ -5054,6 +5058,19 @@ async function importWorkbookFile(file) {
     importedSheets,
     xlsxWorkbookPackage,
   );
+  let pivotImport = importPivotTables({
+    entries: fileParts,
+    relationships: drawingContext.relationships,
+    sheets: exceljsWorkbook.worksheets.map((worksheet, sheetIndex) => ({
+      record: importedSheets[sheetIndex],
+      path:
+        xlsxMetadata.sheetRelationships.get(
+          xlsxMetadata.sheetNames.get(worksheet.name) ?? "",
+        ) ?? "",
+    })),
+    createId: createRandomUuid,
+  });
+  xlsxWorkbookPackage.push(...pivotImport.warnings);
   {
     let sourceCharts = Object.keys(fileParts).filter((partPath) =>
       /^xl\/charts\/(?:chart|chartEx)\d+\.xml$/.test(partPath),
@@ -5071,7 +5088,8 @@ async function importWorkbookFile(file) {
       chartParts: importedChartParts,
       metadataUsed: dynamicArrayCount > 0,
       drawingCounts: importedDrawingCounts,
-    }));
+    }),
+    markImportedPivotParts(partInventory, pivotImport.importedParts));
   (adjustedRowHeightCount &&
     xlsxWorkbookPackage.push(
       `${adjustedRowHeightCount} explicit row height(s) were adjusted to the supported ${21}\u2013${546} CSS-pixel range.`,
