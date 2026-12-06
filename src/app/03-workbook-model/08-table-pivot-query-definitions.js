@@ -8,7 +8,10 @@ import {
   isFiniteNumber,
 } from "./04-pivot-tables-and-pictures.js";
 import { isNullOrEmptyValue } from "./03-defined-names.js";
-import { workbookLimits } from "../02-text-and-financial-functions.js";
+import {
+  workbookLimits,
+  toolCellBudget,
+} from "../02-text-and-financial-functions.js";
 import {
   advancedChartKinds,
   boxStats,
@@ -824,7 +827,7 @@ const xf = (value, label, maxLength = 255) =>
 function resolveSourceRange(rangeText, sheetOrThrow) {
   const rangeAddress = parseRangeAddress(xf(rangeText, "Source range", 50));
   return (
-    measureRangeArea(rangeAddress) > workbookLimits.maxCells &&
+    measureRangeArea(rangeAddress) > toolCellBudget &&
       throwWorkbookError(
         "Table, query and pivot ranges are limited to 100,000 cells including blank gaps. Select the used data range.",
       ),
@@ -1146,7 +1149,7 @@ function normalizeTableDefinitions(sheetDefinitions, sheetOrThrow) {
   if (isPlainDataObject(sheetDefinitions)) {
     if (sheetDefinitions.tables !== undefined) {
       (!Array.isArray(sheetDefinitions.tables) ||
-        sheetDefinitions.tables.length > workbookLimits.maxCells) &&
+        sheetDefinitions.tables.length > toolCellBudget) &&
         throwWorkbookError("Tables must be a bounded list.");
       const tableIds = new Set(),
         tableNames = new Set();
@@ -1228,8 +1231,7 @@ function normalizeTableDefinitions(sheetDefinitions, sheetOrThrow) {
       let totalFootprint = 0;
       for (const table of sheetOrThrow.tables) {
         const rangeAddress = parseRangeAddress(table.range);
-        (totalFootprint += measureRangeArea(rangeAddress)) >
-          workbookLimits.maxCells &&
+        (totalFootprint += measureRangeArea(rangeAddress)) > toolCellBudget &&
           throwWorkbookError(
             "The total table footprint exceeds 100,000 cells.",
           );
@@ -1253,7 +1255,7 @@ function normalizeTableDefinitions(sheetDefinitions, sheetOrThrow) {
     for (const collectionName of ["pivots", "queries"]) {
       if (sheetDefinitions[collectionName] === undefined) continue;
       (!Array.isArray(sheetDefinitions[collectionName]) ||
-        sheetDefinitions[collectionName].length > workbookLimits.maxCells) &&
+        sheetDefinitions[collectionName].length > toolCellBudget) &&
         throwWorkbookError("Analysis definitions must be a bounded list.");
       const analysisIds = new Set(),
         analyses = sheetDefinitions[collectionName].map((analysis) => {
@@ -1366,7 +1368,7 @@ function checkStructuralEditImpact(
           (sourceRange.lastRow = shiftedLast))
         : ((sourceRange.firstCol = shiftedFirst),
           (sourceRange.lastCol = shiftedLast)),
-      measureRangeArea(sourceRange) > workbookLimits.maxCells &&
+      measureRangeArea(sourceRange) > toolCellBudget &&
         throwWorkbookError(
           "The shifted table or analysis exceeds the 100,000-cell range budget.",
         ),

@@ -1,8 +1,7 @@
 import {
   deepFreezeValue,
   estimateValueFootprintBytes,
-  estimateWorkbookMemoryBytes,
-  resolveCalculationBudget,
+  resolveWorkbookCalculationBudget,
   setExtensionCacheEntries,
 } from "../app/01-schemas-date-functions-and-validation.js";
 
@@ -80,13 +79,9 @@ function HR() {
           }),
         };
       }
-      let { memoryBudgetBytes } = resolveCalculationBudget(
-        workbook.calculation,
-      );
-      if (
-        estimateWorkbookMemoryBytes(workbook, memoryBudgetBytes) >
-        memoryBudgetBytes
-      )
+      let calculationBudget = resolveWorkbookCalculationBudget(workbook),
+        { memoryBudgetBytes } = calculationBudget;
+      if (calculationBudget.inputBytes > memoryBudgetBytes)
         throw Error(
           "#LIMIT! Calculation inputs exceed the working-data budget.",
         );

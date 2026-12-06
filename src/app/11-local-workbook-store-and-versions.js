@@ -1199,6 +1199,18 @@ function createLocalWorkbookStore(storage, namespace, options = {}) {
   }
   return {
     load: () => loadStoredEnvelope()?.result ?? null,
+    /**
+     * Refuses, as saving would, a workbook that cannot fit this store, before any work is spent on
+     * a save that must fail: the envelope holds the whole workbook, so one larger than the limit
+     * can never be written.
+     */
+    checkCapacity(workbook) {
+      measureSerializedBytes(workbook) > maxBytes &&
+        throwPersistenceError(
+          "limit",
+          "Local version storage exceeds its configured size limit. Export the workbook or use a larger host store; the previous save is unchanged.",
+        );
+    },
     save(workbook, view, expectedGuard, m = {}) {
       const storedState = checkExpectedGuard(expectedGuard),
         workbookSnapshot = createWorkbookSnapshot(workbook, view),
@@ -1399,10 +1411,18 @@ function createWorkbookSession(options = {}) {
     );
   let savedGuard = null;
   const checkpointSizes = new Map(),
-    maxBytes = options.maxBytes ?? 10 * 1024 * 1024,
+    // Memory only, so the limit is not the browser's storage quota: it bounds the workbook the
+    // session keeps, once as the current version and once as the previous one.
+    maxBytes = options.maxBytes ?? 2 * workbookLimits.maxNativeBytes,
     isSameJson = (leftValue, rightValue) =>
       leftValue === rightValue ||
       JSON.stringify(leftValue) === JSON.stringify(rightValue);
+  function throwSessionLimit() {
+    throw new WorkbookRevisionConflictError(
+      "limit",
+      "Session version storage exceeds its configured size limit. Export the workbook or use a larger host store; the previous save is unchanged.",
+    );
+  }
   function assertSessionGuard(expectedGuard) {
     if (!isSameJson(expectedGuard, sessionState?.guard ?? null))
       throw new WorkbookRevisionConflictError(
@@ -1452,6 +1472,9 @@ function createWorkbookSession(options = {}) {
   }
   return {
     load: () => sessionState,
+    checkCapacity(workbook) {
+      measureSerializedBytes(workbook) > maxBytes && throwSessionLimit();
+    },
     save(workbook, workbookView, guard, v = {}) {
       assertSessionGuard(guard);
       const canonicalWorkbookSnapshot =
@@ -1524,10 +1547,7 @@ function createWorkbookSession(options = {}) {
           Math.max(0, retainedCheckpoints.length - 1) >
         maxBytes
       )
-        throw new WorkbookRevisionConflictError(
-          "limit",
-          "Session version storage exceeds its configured size limit. Export the workbook or use a larger host store; the previous save is unchanged.",
-        );
+        throwSessionLimit();
       return (
         isSameWorkbook || checkpointSizes.clear(),
         commitSession({

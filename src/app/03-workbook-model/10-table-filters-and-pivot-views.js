@@ -8,7 +8,10 @@ import {
   normalizeDatePolicy,
 } from "../01-schemas-date-functions-and-validation.js";
 import { number, array, unknown, object } from "zod";
-import { workbookLimits } from "../02-text-and-financial-functions.js";
+import {
+  workbookLimits,
+  toolCellBudget,
+} from "../02-text-and-financial-functions.js";
 import {
   cloneStyleValue,
   normalizeHiddenIntervals,
@@ -736,10 +739,7 @@ function createDefaultPageSetup(sheetOrThrow) {
 }
 function assertRangeCellBudget(rangeText) {
   const { firstRow, lastRow, firstCol, lastCol } = parseRangeAddress(rangeText);
-  if (
-    (lastRow - firstRow + 1) * (lastCol - firstCol + 1) >
-    workbookLimits.maxCells
-  )
+  if ((lastRow - firstRow + 1) * (lastCol - firstCol + 1) > toolCellBudget)
     return throwWithMessage(
       "Range is too large. Select at most 100,000 cells.",
     );

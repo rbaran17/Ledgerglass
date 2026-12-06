@@ -1,6 +1,7 @@
 import {
   coerceValueToText,
   flattenNestedValues,
+  fileImportLimits,
 } from "../02-text-and-financial-functions.js";
 import {
   isNonArrayObject,
@@ -59,7 +60,8 @@ function evaluateDefinedNameFunction(functionName, argRefs, evaluationContext) {
       Math.trunc(coerceNumberArg(rawArg, defaultArg)),
     validateArrayShape = (shapeRows, shapeColumns) => {
       ((shapeRows < 1 || shapeColumns < 1) && raiseIssue("#CALC!"),
-        shapeRows * shapeColumns > 1e4 && raiseIssue("#LIMIT!"));
+        shapeRows * shapeColumns > fileImportLimits.maxSpillCells &&
+          raiseIssue("#LIMIT!"));
     },
     coerceBooleanArg = (flagValue) => {
       if (evaluationContext.isIssue(flagValue)) throw flagValue;
@@ -357,7 +359,8 @@ function evaluateDefinedNameFunction(functionName, argRefs, evaluationContext) {
         throw retrievedArgs[criteriaIndex + 1];
       criteriaPairs.push([criteriaRange, retrievedArgs[criteriaIndex + 1]]);
     }
-    valueRange.length * criteriaPairs.length > 1e5 && raiseIssue("#LIMIT!");
+    valueRange.length * criteriaPairs.length >
+      fileImportLimits.maxFunctionArgumentValues && raiseIssue("#LIMIT!");
     const matchingValues = valueRange.filter((g, valueIndex) =>
         criteriaPairs.every(
           ([rangeValues, criterion]) =>

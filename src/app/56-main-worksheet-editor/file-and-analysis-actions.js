@@ -68,7 +68,7 @@ function createFileAndAnalysisActions({
       }
       if (/\.(bas|vba|cls|ts|osts|xlsm|xlam|xltm)$/i.test(file.name)) {
         if (file.size > workbookLimits.maxFileBytes)
-          throw new Error("Files must be 10 MB or smaller.");
+          throw new Error("Files must be 32 MB or smaller.");
         const automationInspection = await importAutomationFile(
           file,
           operationOptions,
@@ -87,7 +87,7 @@ function createFileAndAnalysisActions({
       }
       if (/\.(csv|tsv)$/i.test(file.name)) {
         if (file.size > workbookLimits.maxFileBytes)
-          throw new Error("Files must be 10 MB or smaller.");
+          throw new Error("Files must be 32 MB or smaller.");
         const initial = await importDelimitedFile(file, {}, operationOptions);
         if (!isLatestOperation()) return;
         if (

@@ -8,9 +8,11 @@ import { saveBlobToFile } from "../13-consolidation-dialog.js";
 import { encodeNativeWorkbook } from "../08-xlsx-import-export-and-preservation.js";
 import {
   buildCanonicalWorkbookSnapshot,
+  maxUndoVersions,
   carryCalculatorRecordForward,
   touchWorkbookModifiedAt,
 } from "../03-workbook-model.js";
+import { isDeepFrozenValue } from "../01-schemas-date-functions-and-validation.js";
 
 function createPersistenceActions({
   viewAndSelectionActions,
@@ -288,8 +290,15 @@ function createPersistenceActions({
       );
       throw (reportSaveError(corruptError), corruptError);
     }
+    // A workbook the store cannot hold is refused before it is copied or normalized: at this size
+    // each of those steps costs seconds, and the save would fail at the end of them.
+    workbookPersistence.checkCapacity?.(workbook);
+    // A committed workbook is deep-frozen, so nothing a store does can change it; only a workbook
+    // that is not frozen needs copying.
     const workbookCopy =
-        workbookStore || persistenceKey ? structuredClone(workbook) : workbook,
+        (workbookStore || persistenceKey) && !isDeepFrozenValue(workbook)
+          ? structuredClone(workbook)
+          : workbook,
       viewStateCopy = structuredClone(viewState),
       persistenceSession = persistenceState.persistenceSessionRef.current;
     return (
@@ -413,8 +422,9 @@ function createPersistenceActions({
         shouldRecordUndo)
       ) {
         const book = latestEditStateRef.current.book;
+        const undoDepth = maxUndoVersions(book);
         (setUndoStack((previousUndoStack) => [
-          ...previousUndoStack.slice(-49),
+          ...previousUndoStack.slice(-(undoDepth - 1)),
           book,
         ]),
           setRedoStack([]));

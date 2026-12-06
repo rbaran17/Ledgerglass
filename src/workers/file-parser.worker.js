@@ -902,7 +902,7 @@ function normalizeWorkbookDocument(workbook, canReuseNormalizedValue) {
           ((populatedCellCount += cachedCellCount),
           populatedCellCount > workbookLimits.maxCells)
         )
-          return jt("Workbook exceeds the 100,000 populated cell limit.");
+          return jt("Workbook exceeds the 500,000 populated cell limit.");
         let reusedSheet = { ...sheet };
         return (bN.set(reusedSheet, cachedCellCount), reusedSheet);
       }
@@ -917,7 +917,7 @@ function normalizeWorkbookDocument(workbook, canReuseNormalizedValue) {
         )
           return jt(`Invalid or out-of-bounds cell: ${cellAddress}`);
         if (++populatedCellCount > workbookLimits.maxCells)
-          return jt("Workbook exceeds the 100,000 populated cell limit.");
+          return jt("Workbook exceeds the 500,000 populated cell limit.");
         cells[cellAddress] = normalizeCellRecord(cell, canReuseNormalizedValue);
       }
       let normalizedSheet = {
@@ -2200,7 +2200,7 @@ function parseExternalLinkTargets(archiveFiles, sha256) {
 
 async function convertXltxTemplateFile(templateFile) {
   if (templateFile.size > 10 * 1024 * 1024)
-    throw Error("Files must be 10 MB or smaller.");
+    throw Error("Files must be 32 MB or smaller.");
   let templateBytes = new Uint8Array(await templateFile.arrayBuffer()),
     alternateInspection = inspectAlternateWorkbookFile(
       templateBytes,
@@ -3235,7 +3235,7 @@ var papaparseEsModule = toEsModule(getPapaparseModule(), 1);
 
 function decodeDelimitedBytes(bytes, encoding) {
   if (bytes.length > workbookLimits.maxFileBytes)
-    throw Error("Delimited files must be 10 MB or smaller.");
+    throw Error("Delimited files must be 32 MB or smaller.");
   let bomEncoding =
     bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191
       ? "utf-8"
@@ -3527,7 +3527,7 @@ function parseDelimitedRecords(
                   delimitedImportReport,
                   record,
                   fieldIndex + 1,
-                  "Delimited data exceeds 100,000 populated cells.",
+                  "Delimited data exceeds 500,000 populated cells.",
                 ),
                 false
               );
@@ -4679,7 +4679,7 @@ async function importWorkbookFile(file) {
   if (/\.xltx$/i.test(file.name)) return convertXltxTemplateFile(file);
   if (/\.json$/i.test(file.name)) {
     if (file.size > workbookLimits.maxNativeBytes)
-      throw new Error("Native workbook exceeds the 50 MB import limit.");
+      throw new Error("Native workbook exceeds the 128 MB import limit.");
     let nativeWorkbookJson = parseNativeWorkbookJson(await file.text());
     return {
       workbook: nativeWorkbookJson,
@@ -4690,7 +4690,7 @@ async function importWorkbookFile(file) {
     };
   }
   if (file.size > workbookLimits.maxFileBytes)
-    throw new Error("Files must be 10 MB or smaller.");
+    throw new Error("Files must be 32 MB or smaller.");
   if (/\.(xlsm|xlsb|xls|xltm|xlam)$/i.test(file.name))
     throw new Error(
       "Legacy or macro-enabled Excel formats are not supported. Save as XLSX, CSV or native JSON.",
@@ -4856,7 +4856,7 @@ async function importWorkbookFile(file) {
             );
           if (cellRecord) {
             if (++populatedCellCount > workbookLimits.maxCells)
-              throw new Error("Workbook exceeds 100,000 populated cells.");
+              throw new Error("Workbook exceeds 500,000 populated cells.");
             ((cells[sheetCell.address] = cellRecord),
               readerLinkTarget !== undefined &&
                 readerLinkTargets.set(sheetCell.address, readerLinkTarget));
@@ -5235,7 +5235,7 @@ async function importWorkbookFile(file) {
 }
 function parseNativeWorkbookJson(jsonText) {
   if (new TextEncoder().encode(jsonText).length > workbookLimits.maxNativeBytes)
-    throw new Error("Native workbook exceeds the 50 MB import limit.");
+    throw new Error("Native workbook exceeds the 128 MB import limit.");
   let workbook;
   try {
     workbook = JSON.parse(jsonText);

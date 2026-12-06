@@ -231,6 +231,7 @@ function saveWorkbookWithLock(e, workbookKey, options = {}) {
   return {
     coordination: "web-locks",
     load: localWorkbookStore.load,
+    checkCapacity: localWorkbookStore.checkCapacity,
     listCheckpoints: localWorkbookStore.listCheckpoints,
     compareCheckpoint: localWorkbookStore.compareCheckpoint,
     async save(workbook, view, expected, saveOptions = {}) {
@@ -1326,6 +1327,11 @@ function instrumentWorkbookPersistence(
   return {
     ...("coordination" in storageAdapter
       ? { coordination: storageAdapter.coordination }
+      : {}),
+    ...(typeof storageAdapter.checkCapacity == "function"
+      ? {
+          checkCapacity: (workbook) => storageAdapter.checkCapacity(workbook),
+        }
       : {}),
     load: () => {
       const attempt = activeReliabilityMonitor.start("persistence", "load");

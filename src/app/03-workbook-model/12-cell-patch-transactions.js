@@ -3,7 +3,10 @@ import {
   throwWithMessage,
 } from "./01-cell-styles-and-themes.js";
 import { isDeepFrozenValue } from "../01-schemas-date-functions-and-validation.js";
-import { workbookLimits } from "../02-text-and-financial-functions.js";
+import {
+  workbookLimits,
+  toolCellBudget,
+} from "../02-text-and-financial-functions.js";
 import {
   throwWorkbookError,
   assertNamedStyleBindingCurrent,
@@ -41,6 +44,7 @@ import {
   normalizeWorkbookModel,
   normalizeCellRecordInput,
   t$,
+  t$AfterCellPatch,
 } from "./11-table-model.js";
 
 function applyCellPatchTransaction(
@@ -128,7 +132,7 @@ function applyCellPatchTransaction(
     workbookLimits.maxCells
   )
     return throwWithMessage(
-      "Workbook exceeds the 100,000 populated cell limit.",
+      "Workbook exceeds the 500,000 populated cell limit.",
     );
   const sheets = workbook.sheets.map((sheet) => {
       const sheetChanges = changes.filter(
@@ -193,7 +197,7 @@ function applyCellPatchTransaction(
       0,
     ) +
       changes.length >
-    workbookLimits.maxCells
+    toolCellBudget
   )
     return throwWithMessage(
       "Change history has reached its 100,000 cell-change limit. Export the workbook before starting a new workpaper.",
@@ -222,7 +226,7 @@ function applyCellPatchTransaction(
       changes.every(
         (change) => !change.after.hyperlink && !change.after.style?.binding,
       ) &&
-      t$(workbookModel),
+      t$AfterCellPatch(workbookModel, workbook, changes),
     carryCalculatorRecordForward(workbook, workbookModel),
     workbookModel
   );
@@ -360,6 +364,31 @@ function applyNumberFormatTransaction(
   );
   return { ...workbook, sheets: patchedWorkbook.sheets };
 }
+/** The number of stored cells in the workbook, from the count kept for a committed workbook. */
+function countStoredWorkbookCells(workbook) {
+  return workbook.sheets.reduce(
+    (total, sheet) =>
+      total +
+      (isDeepFrozenValue(sheet.cells)
+        ? (QU.get(sheet.cells) ?? Object.keys(sheet.cells).length)
+        : Object.keys(sheet.cells).length),
+    0,
+  );
+}
+/**
+ * How many earlier versions undo keeps. Each one holds its own copy of the cell map and its
+ * calculation, about 90 MiB at 1,000,000 cells, so a large workbook keeps fewer: 50 up to 100,000
+ * cells, then 5,000,000 cell-versions in all, and never fewer than 5.
+ */
+function maxUndoVersions(workbook) {
+  return Math.max(
+    5,
+    Math.min(
+      50,
+      Math.floor(5e6 / Math.max(1, countStoredWorkbookCells(workbook))),
+    ),
+  );
+}
 function buildCanonicalWorkbookSnapshot(workbook) {
   const workbookModel = normalizeWorkbookModel(workbook, true);
   return NC.has(workbookModel) && isDeepFrozenValue(workbookModel)
@@ -368,6 +397,8 @@ function buildCanonicalWorkbookSnapshot(workbook) {
 }
 
 export {
+  countStoredWorkbookCells,
+  maxUndoVersions,
   applyBorderEditTransaction,
   applyNumberFormatTransaction,
   applyCellPatchTransaction,

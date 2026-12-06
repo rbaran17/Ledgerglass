@@ -1,6 +1,7 @@
 import {
   coerceValueToText,
   flattenNestedValues,
+  fileImportLimits,
 } from "../02-text-and-financial-functions.js";
 import { additionalMatrixFunctionNames } from "../02b-additional-functions.js";
 import qre from "fast-formula-parser";
@@ -690,7 +691,10 @@ function evaluateArithmeticFunction(functionName, args, context) {
       )
     )
       return issue("#VALUE!");
-    if (rowCount * columnCount * normalizedArgs.length > 1e5)
+    if (
+      rowCount * columnCount * normalizedArgs.length >
+      fileImportLimits.maxFunctionArgumentValues
+    )
       return issue("#LIMIT!");
     const productTerms = [];
     for (let rowIndex = 0; rowIndex < rowCount; rowIndex++)
@@ -2065,7 +2069,8 @@ function evaluateLookupFunction(functionName, args, context) {
           !matrix[0].length ||
           matrix.some((row) => row.length !== matrix[0].length)) &&
           fail(),
-        matrix.length * matrix[0].length > 2e4 &&
+        matrix.length * matrix[0].length >
+          fileImportLimits.maxFormulaRangeCells &&
           !openRangeMatrices.has(value) &&
           fail("#LIMIT!"),
         matrix

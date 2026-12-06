@@ -3,6 +3,7 @@ import { isFiniteNumber } from "./04-pivot-tables-and-pictures.js";
 import {
   workbookLimits,
   maxSelectionAreas,
+  toolCellBudget,
 } from "../02-text-and-financial-functions.js";
 import {
   hasLinkedOrBoundCells,
@@ -1637,7 +1638,7 @@ function enumerateSelectionCells(
   if (
     !Number.isSafeInteger(maxBlankScan) ||
     maxBlankScan < 1 ||
-    maxBlankScan > workbookLimits.maxCells
+    maxBlankScan > toolCellBudget
   )
     throw Error("Invalid selection enumeration limit.");
   const selectionAreas = parseSelectionAreas(selection),
@@ -2767,7 +2768,7 @@ function oP(names) {
         ((totalCellCount +=
           (rangeAddress.lastRow - rangeAddress.firstRow + 1) *
           (rangeAddress.lastCol - rangeAddress.firstCol + 1)),
-        totalCellCount > workbookLimits.maxCells)
+        totalCellCount > toolCellBudget)
       )
         throw Error(
           "Named ranges exceed the 100,000-cell XLSX import/export processing budget. Use native JSON for larger definitions.",
