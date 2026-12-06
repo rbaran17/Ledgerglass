@@ -32,7 +32,7 @@ import {
 
 const SERVER_INFO = { name: "ledgerglass-workbook", version: "1.0.0" };
 
-const VOLATILE_FUNCTIONS = ["RAND", "RANDBETWEEN", "NOW", "TODAY"];
+const VOLATILE_FUNCTIONS = ["RAND", "RANDARRAY", "RANDBETWEEN", "NOW", "TODAY"];
 
 /** Function names called in a formula, ignoring text inside string literals. */
 function functionsIn(formula) {
