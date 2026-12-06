@@ -653,7 +653,6 @@ function updateSheetPageSetup(e, sheet, workbookInput) {
       paperSize:
         pageLayout.paper === "a4" ? 9 : pageLayout.paper === "legal" ? 5 : 1,
       margins: pageLayout.margins,
-      printArea: pageLayout.printArea,
       fitToPage: pageLayout.fitToPage,
       fitToWidth: pageLayout.fitToWidth,
       fitToHeight: pageLayout.fitToHeight,
@@ -661,12 +660,6 @@ function updateSheetPageSetup(e, sheet, workbookInput) {
       showGridLines: pageLayout.gridlines,
       showRowColHeaders: pageLayout.headings,
       pageOrder: pageLayout.pageOrder ?? "overThenDown",
-      ...(pageLayout.repeatRows
-        ? { printTitlesRow: pageLayout.repeatRows }
-        : {}),
-      ...(pageLayout.repeatColumns
-        ? { printTitlesColumn: pageLayout.repeatColumns }
-        : {}),
     }),
     (e.rowBreaks = (pageLayout.rowBreaks ?? []).map((breakRow) => ({
       id: breakRow,

@@ -48,11 +48,47 @@ import {
   oP,
 } from "./07-conditional-rules-worksheet-features.js";
 
+// ExcelJS would write these names as `'${sheet.name}'!$A1:$B5`: it does not
+// double an apostrophe in the sheet name, anchors only the column, and emits
+// `$undefined` for a single-cell print area. They are written here instead.
+function serializePrintDefinedNames(sheets) {
+  let printNameXml = "";
+  const absoluteInterval = (intervalRef) => {
+    const [start, end = start] = String(intervalRef)
+      .replace(/\$/g, "")
+      .toUpperCase()
+      .split(":");
+    return `$${start}:$${end}`;
+  };
+  sheets.forEach((sheet, sheetIndex) => {
+    const pageLayout = sheet.pageLayout;
+    if (!pageLayout) return;
+    const qualifier = `'${sheet.name.replace(/'/g, "''")}'!`,
+      writeName = (name, refersTo) => {
+        (validateNameFormulaText(`=${refersTo}`),
+          (printNameXml += `<definedName name="${name}" localSheetId="${sheetIndex}">${validateXmlSafeName(refersTo)}</definedName>`));
+      };
+    if (typeof pageLayout.printArea == "string" && pageLayout.printArea) {
+      const rangeAddress = parseRangeAddress(pageLayout.printArea);
+      writeName(
+        "_xlnm.Print_Area",
+        `${qualifier}$${columnIndexToLetters(rangeAddress.firstCol)}$${rangeAddress.firstRow + 1}:$${columnIndexToLetters(rangeAddress.lastCol)}$${rangeAddress.lastRow + 1}`,
+      );
+    }
+    const printTitles = [pageLayout.repeatColumns, pageLayout.repeatRows]
+      .filter(Boolean)
+      .map((intervalRef) => qualifier + absoluteInterval(intervalRef));
+    printTitles.length &&
+      writeName("_xlnm.Print_Titles", printTitles.join(","));
+  });
+  return printNameXml;
+}
 function serializeDefinedNames(workbookXml, workbookInput) {
   const names = validateDefinedName(workbookInput.definedNames, workbookInput);
   oP(names);
   const { builtinXml } = aP(workbookXml);
-  let builtinNameXml = builtinXml;
+  let builtinNameXml =
+    builtinXml + serializePrintDefinedNames(workbookInput.sheets);
   for (const definedName of names) {
     if (definedName.name.toLowerCase().startsWith("_xlnm."))
       return throwXlsxDefinedNameError(

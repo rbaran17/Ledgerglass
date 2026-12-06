@@ -1,3 +1,4 @@
+import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, test } from "vitest";
 import {
   createBlankWorkbook,
@@ -82,6 +83,61 @@ describe("XLSX", () => {
         signal: AbortSignal.abort(),
       }),
     ).rejects.toMatchObject({ code: "FILE_CANCELLED" });
+  });
+
+  const definedNamesOf = async (blob) =>
+    [
+      ...strFromU8(
+        unzipSync(new Uint8Array(await blob.arrayBuffer()))["xl/workbook.xml"],
+      ).matchAll(/<definedName name="([^"]+)"[^>]*>([^<]*)</g),
+    ].map(([, name, refersTo]) => [name, refersTo.replaceAll("&apos;", "'")]);
+
+  test("a sheet name with an apostrophe survives export, import and export", async () => {
+    const workbook = createBlankWorkbook("L");
+    workbook.sheets[0].name = "it's";
+    workbook.sheets[0].cells.A1 = { raw: 1 };
+    workbook.sheets[0].cells.C4 = { raw: 2 };
+    const first = await importWorkbookFile(
+      new File([(await exportWorkbookToXlsx(workbook)).blob], "a.xlsx"),
+    );
+    Object.assign(first.workbook.sheets[0].pageLayout, {
+      repeatRows: "1:2",
+      repeatColumns: "A:A",
+    });
+    const { blob } = await exportWorkbookToXlsx(first.workbook);
+    expect(await definedNamesOf(blob)).toEqual([
+      ["_xlnm.Print_Area", "'it''s'!$A$1:$C$4"],
+      ["_xlnm.Print_Titles", "'it''s'!$A:$A,'it''s'!$1:$2"],
+    ]);
+    const second = await importWorkbookFile(new File([blob], "b.xlsx"));
+    expect(second.workbook.sheets[0].name).toBe("it's");
+    expect(second.workbook.sheets[0].pageLayout).toMatchObject({
+      printArea: "A1:C4",
+      repeatRows: "1:2",
+      repeatColumns: "A:A",
+    });
+    await expect(exportWorkbookToXlsx(second.workbook)).resolves.toBeDefined();
+  });
+
+  test("a single-cell print area is written as a complete absolute range", async () => {
+    const workbook = createBlankWorkbook("L");
+    workbook.sheets[0].cells.A1 = { raw: 1 };
+    workbook.sheets.push({
+      ...structuredClone(workbook.sheets[0]),
+      id: "second-sheet",
+      name: "My Sheet",
+    });
+    const first = await importWorkbookFile(
+      new File([(await exportWorkbookToXlsx(workbook)).blob], "a.xlsx"),
+    );
+    expect(first.workbook.sheets[1].pageLayout.printArea).toBe("A1");
+    const { blob } = await exportWorkbookToXlsx(first.workbook);
+    expect(await definedNamesOf(blob)).toEqual([
+      ["_xlnm.Print_Area", "'Sheet1'!$A$1:$A$1"],
+      ["_xlnm.Print_Area", "'My Sheet'!$A$1:$A$1"],
+    ]);
+    const second = await importWorkbookFile(new File([blob], "b.xlsx"));
+    expect(second.workbook.sheets[1].pageLayout.printArea).toBe("A1:A1");
   });
 });
 
