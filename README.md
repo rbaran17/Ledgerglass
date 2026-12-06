@@ -6,7 +6,7 @@
 [![Live demo](https://img.shields.io/badge/live%20demo-open-4f46e5)](https://rbaran17.github.io/Ledgerglass/?demo)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Ledgerglass is a React spreadsheet with an Excel-style ribbon, formula bar, grid and sheet tabs, and 481 worksheet functions calculated in the browser. Use it four ways:
+Ledgerglass is a React spreadsheet with an Excel-style ribbon, formula bar, grid and sheet tabs, and 483 worksheet functions calculated in the browser. Use it four ways:
 
 - **Run it** as a standalone application: one HTML file, a static site, or a Docker container.
 - **Embed it** in your own React application as a component, or use its model as a library in Node: 172 documented exports.
@@ -127,7 +127,7 @@ The links below document supported behavior and its boundaries; a feature family
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Workbook lifecycle       | Create/open/save, sheet management, protection, revisions, undo/redo, recovery and concurrent-instance conflict handling                                                                                                 |
 | Familiar editing         | Keyboard navigation, multi-area selections, formula range selection, autocomplete after `=`, copy/cut/paste, fill, find/replace, freeze/split panes, outlines and row/column AutoFit                                     |
-| Formulas                 | 481 catalogued local function names; arithmetic, logic, lookup, text, date/calendar, financial, statistical/database families, dynamic arrays, names and reusable formulas within declared limits                        |
+| Formulas                 | 483 catalogued local function names; arithmetic, logic, lookup, text, date/calendar, financial, statistical/database families, dynamic arrays, names and reusable formulas within declared limits                        |
 | Calculation review       | Recalculation controls, dependency/error inspection, watches, evaluation steps, precision/date-system policies and bounded worker execution                                                                              |
 | Formatting and layout    | Cell/number styles, themes, conditional formatting, merges, pictures/shapes, page setup, print areas/titles, print preview and schedule PDF export                                                                       |
 | Tables and preparation   | Structured tables, calculated columns, safe sorting/filtering, saved views, validation, text cleanup/extraction, duplicate review, append/join and repeatable transformation recipes                                     |
@@ -284,18 +284,18 @@ Container and cluster execution was **not verified** in the recorded local hando
 
 ## Limits and compatibility
 
-| Limit                        | Current local contract                                                  |
-| ---------------------------- | ----------------------------------------------------------------------- |
-| Worksheet address space      | 1,048,576 rows × 16,384 columns, through XFD1048576                     |
-| Sheets                       | No fixed tab count; memory and workbook/file budgets apply              |
-| Stored cells                 | **100,000 per workbook**, including formatting-only or note-only cells  |
-| Cell/formula text            | 32,767 / 4,096 UTF-16 units                                             |
-| Referenced formula rectangle | 20,000 cells; additional work/depth budgets apply                       |
-| Dynamic array output         | 10,000 cells per array                                                  |
-| Assistant context/proposal   | 500 selected cells / 500 proposed patches                               |
-| XLSX/CSV/TSV import          | 10 MiB; archive expansion and parser budgets also apply                 |
-| Native JSON save/reopen      | 50 MiB                                                                  |
-| Chat attachments             | Up to four per message, 5 MB per file, 10 MB across request attachments |
+| Limit                        | Current local contract                                                                                            |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Worksheet address space      | 1,048,576 rows × 16,384 columns, through XFD1048576                                                               |
+| Sheets                       | No fixed tab count; memory and workbook/file budgets apply                                                        |
+| Stored cells                 | **100,000 per workbook**, including formatting-only or note-only cells                                            |
+| Cell/formula text            | 32,767 / 4,096 UTF-16 units                                                                                       |
+| Referenced formula rectangle | 20,000 cells; whole columns and rows (`A:A`, `1:1`) are read over their used cells and are not held to this limit |
+| Dynamic array output         | 10,000 cells per array                                                                                            |
+| Assistant context/proposal   | 500 selected cells / 500 proposed patches                                                                         |
+| XLSX/CSV/TSV import          | 10 MiB; archive expansion and parser budgets also apply                                                           |
+| Native JSON save/reopen      | 50 MiB                                                                                                            |
+| Chat attachments             | Up to four per message, 5 MB per file, 10 MB across request attachments                                           |
 
 Excel-sized addresses do not mean a fully populated Excel-sized worksheet can be processed. The limits above define the supported workload.
 
