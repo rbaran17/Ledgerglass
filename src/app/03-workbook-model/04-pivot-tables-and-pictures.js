@@ -5,6 +5,7 @@ import {
 import { isNullOrEmptyValue } from "./03-defined-names.js";
 import { boundedTextSchema } from "../01-schemas-date-functions-and-validation.js";
 import { flattenNestedValues } from "../02-text-and-financial-functions.js";
+import { advancedFunctionNames } from "../02c-advanced-functions.js";
 import {
   workbookLimits,
   supportedFinancialFunctionNames,
@@ -2294,6 +2295,7 @@ const aggregateFunctionNames = [
       ...specialistFunctionNames,
       ...XL,
       ...significanceTestFunctionNames,
+      ...advancedFunctionNames,
     ]),
   ].sort(),
   builtinFunctionNameSet = new Set(builtinFunctionNames),

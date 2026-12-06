@@ -129,7 +129,7 @@ function exportWorkbookToXlsx(
 ): Promise<{ blob: Blob; warnings: string[]; report: object }>;
 ```
 
-Builds an XLSX file. `blob` has the XLSX media type. `warnings` always includes general notes on what XLSX does not keep (review history, PivotTable definitions, histogram, waterfall and sparkline charts, the date policy) and adds more when the workbook uses those features. Formulas are written as formulas. Outline groups (levels and collapsed state), pictures, basic shapes, column, bar, line, area, pie, donut, scatter and combo charts and dynamic-array formulas (written with Excel's dynamic-array metadata, their spill range and spilled values) are written to the file; anything partial, such as a chart that cannot be written, is named in `warnings`.
+Builds an XLSX file. `blob` has the XLSX media type. `warnings` always includes general notes on what XLSX does not keep (review history, PivotTable definitions, chart types other than the eight listed below, the date policy) and adds more when the workbook uses those features. Formulas are written as formulas. Outline groups (levels and collapsed state), pictures, basic shapes, column, bar, line, area, pie, donut, scatter and combo charts and dynamic-array formulas (written with Excel's dynamic-array metadata, their spill range and spilled values) are written to the file; anything partial, such as a chart that cannot be written, is named in `warnings`.
 
 ```js
 const { blob, warnings } = await exportWorkbookToXlsx(workbook);

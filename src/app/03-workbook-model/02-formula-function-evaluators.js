@@ -6,6 +6,7 @@ import { additionalMatrixFunctionNames } from "../02b-additional-functions.js";
 import qre from "fast-formula-parser";
 import formulaOperators from "fast-formula-parser/formulas/operators.js";
 import { unwrapDefaultExport } from "../01-schemas-date-functions-and-validation.js";
+import { advancedMatrixFunctionNames } from "../02c-advanced-functions.js";
 import {
   builtInDateTimeFormats,
   validateNumberFormatCode,
@@ -2287,6 +2288,7 @@ const modernFunctionNames = [
     "TREND",
     "MODE.MULT",
     "XLOOKUP",
+    ...advancedMatrixFunctionNames,
   ],
   notModernFunctionSentinel = Symbol("not a modern function"),
   toMatrixArgument = (value) =>

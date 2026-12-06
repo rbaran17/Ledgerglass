@@ -312,6 +312,39 @@ const daxExpressionLimits = Object.freeze({
     RELATED: [1, 1],
     SELECTEDVALUE: [1, 2],
     TOTALYTD: [2, 2],
+    // Aggregators over a column, and iterators over a table expression.
+    COUNT: [1, 1],
+    COUNTA: [1, 1],
+    AVERAGEX: [2, 2],
+    MINX: [2, 2],
+    MAXX: [2, 2],
+    COUNTX: [2, 2],
+    // Filter-context and table functions.
+    VALUES: [1, 1],
+    DISTINCT: [1, 1],
+    ALLEXCEPT: [2, 16],
+    RELATEDTABLE: [1, 1],
+    // Logic.
+    SWITCH: [3, 33],
+    AND: [2, 2],
+    OR: [2, 2],
+    // Text.
+    CONCATENATE: [2, 2],
+    FORMAT: [2, 2],
+    LEFT: [1, 2],
+    RIGHT: [1, 2],
+    LEN: [1, 1],
+    UPPER: [1, 1],
+    LOWER: [1, 1],
+    // Dates and time intelligence over the marked calendar.
+    DATE: [3, 3],
+    YEAR: [1, 1],
+    MONTH: [1, 1],
+    DAY: [1, 1],
+    TODAY: [0, 0],
+    DATESYTD: [1, 1],
+    SAMEPERIODLASTYEAR: [1, 1],
+    DATEADD: [3, 3],
   });
 class DaxError extends Error {
   constructor(code, message) {
@@ -480,6 +513,12 @@ function parseDaxExpression(expression) {
               nextToken();
             } while (true);
           expectToken(")");
+          // The interval of DATEADD is a bare word (DAY, MONTH, QUARTER, YEAR);
+          // it would otherwise parse as a table name.
+          functionName === "DATEADD" &&
+            args[2]?.kind === "table" &&
+            /^(?:DAY|MONTH|QUARTER|YEAR)$/i.test(args[2].name) &&
+            (args[2] = { kind: "literal", value: args[2].name.toUpperCase() });
           const argumentRange = daxFunctionNames[functionName];
           ((args.length < argumentRange[0] || args.length > argumentRange[1]) &&
             throwDaxError(

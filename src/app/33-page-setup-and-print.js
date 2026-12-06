@@ -3,6 +3,10 @@ import {
   additionalFunctionDescriptions,
   additionalFunctionSignatures,
 } from "./02b-additional-functions.js";
+import {
+  advancedFunctionSignatures,
+  advancedFunctionDescriptions,
+} from "./02c-advanced-functions.js";
 import { X, Palette, FileText, Printer } from "lucide-react";
 import i from "react/jsx-runtime";
 import ne from "react";
@@ -1141,6 +1145,7 @@ function PageSetupDialog(props) {
   });
 }
 const functionArgumentSignatures = {
+    ...advancedFunctionSignatures,
     PERMUTATIONA: "number, number_chosen",
     PERMUT: "number, number_chosen",
     VARPA: "value1, [value2, ...]",
@@ -1282,6 +1287,7 @@ const functionArgumentSignatures = {
     DDB: "cost, salvage, life, period, [factor]",
   },
   functionDescriptions = {
+    ...advancedFunctionDescriptions,
     PERMUTATIONA: "Counts ordered selections with replacement",
     PERMUT: "Counts ordered selections without replacement",
     VARPA:

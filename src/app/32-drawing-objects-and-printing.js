@@ -346,6 +346,30 @@ function ChartInspectionPanel({
                         .join("; "),
                     ],
                   }),
+                report.boxes &&
+                  i.jsxs("p", {
+                    children: [
+                      i.jsx(LocalizedText, { children: "Box and whisker:" }),
+                      " ",
+                      report.boxes
+                        .map(
+                          (box) =>
+                            `${box.series}: n=${box.n}, min ${box.min}, Q1 ${box.q1}, median ${box.median}, Q3 ${box.q3}, max ${box.max}, ${box.outliers.length} outliers`,
+                        )
+                        .join("; "),
+                      ` (${report.quartileMethod} quartiles)`,
+                    ],
+                  }),
+                report.funnel &&
+                  i.jsxs("p", {
+                    children: [
+                      i.jsx(LocalizedText, { children: "Funnel:" }),
+                      " ",
+                      report.funnel
+                        .map((stage) => `${stage.label}: ${stage.value}`)
+                        .join("; "),
+                    ],
+                  }),
               ],
             }),
           ],
