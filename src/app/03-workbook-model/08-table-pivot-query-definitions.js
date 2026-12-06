@@ -9,6 +9,15 @@ import {
 } from "./04-pivot-tables-and-pictures.js";
 import { isNullOrEmptyValue } from "./03-defined-names.js";
 import { workbookLimits } from "../02-text-and-financial-functions.js";
+import {
+  advancedChartKinds,
+  boxStats,
+  buildHierarchy,
+  funnelStages,
+  singleSeriesChartKinds,
+  stackSeries,
+  stackedChartKinds,
+} from "../02d-chart-layouts.js";
 import { cn } from "./01-cell-styles-and-themes.js";
 import {
   validateDrawingColor,
@@ -221,10 +230,15 @@ function inspectChartSource(sheet, object, getCellValue) {
       addDiagnostic("The chart filter includes no source rows."),
     selectedSeriesIndexes.length ||
       addDiagnostic("Select at least one value series."),
-    ["pie", "donut", "waterfall", "histogram", "sparkline"].includes(chart) &&
+    singleSeriesChartKinds.includes(chart) &&
       selectedSeriesIndexes.length !== 1 &&
       addDiagnostic(
         `${chart} requires exactly one selected series. Other source series remain available in inspection.`,
+      ),
+    chart === "bubble" &&
+      selectedSeriesIndexes.length !== 2 &&
+      addDiagnostic(
+        "Bubble requires a numeric X column followed by exactly two selected series: Y values, then bubble sizes.",
       ));
   const isEmptyValue = (value) => value === null || value === "";
   for (let seriesIndex = 0; seriesIndex < series.length; seriesIndex++) {
@@ -303,7 +317,7 @@ function inspectChartSource(sheet, object, getCellValue) {
         "A logarithmic X axis is available only for scatter charts.",
       );
   (chartSettings.yScale === "log" &&
-    ["pie", "donut", "waterfall", "histogram", "sparkline"].includes(chart) &&
+    [...singleSeriesChartKinds, ...advancedChartKinds].includes(chart) &&
     addDiagnostic(
       `Log axes are not supported for ${chart}; choose a linear scale.`,
     ),
@@ -313,6 +327,68 @@ function inspectChartSource(sheet, object, getCellValue) {
         (point) => Number(point.values[selectedSeriesIndexes[0]].value) > 0,
       ) &&
       addDiagnostic("Pie/donut requires at least one positive value."));
+  if (stackedChartKinds[chart]?.percent)
+    for (const seriesIndex of selectedSeriesIndexes)
+      for (const point of includedPoints) {
+        const valueCell = point.values[seriesIndex];
+        typeof valueCell.value == "number" &&
+          valueCell.value < 0 &&
+          addDiagnostic(
+            `${valueCell.address}: 100% stacked charts cannot show negative values.`,
+            valueCell.address,
+          );
+      }
+  if (chart === "radar" && includedPoints.length < 3)
+    addDiagnostic(
+      "Radar requires at least three categories (rows) to form a polygon.",
+    );
+  if (chart === "bubble") {
+    rangeAddress.firstCol === firstValueCol &&
+      addDiagnostic(
+        "Bubble requires a numeric X column followed by a Y column and a size column.",
+      );
+    for (const includedPoint of includedPoints) {
+      const hasData = selectedSeriesIndexes.some(
+        (seriesIndex) => !isEmptyValue(includedPoint.values[seriesIndex].value),
+      );
+      if (!hasData) continue;
+      const xValue = includedPoint.category.value;
+      (typeof xValue != "number" || !Number.isFinite(xValue)) &&
+        addDiagnostic(
+          `${includedPoint.category.address}: bubble X values must be numeric.`,
+          includedPoint.category.address,
+        );
+      const sizeCell = includedPoint.values[selectedSeriesIndexes[1]];
+      typeof sizeCell?.value == "number" &&
+        sizeCell.value < 0 &&
+        addDiagnostic(
+          `${sizeCell.address}: bubble sizes cannot be negative.`,
+          sizeCell.address,
+        );
+    }
+  }
+  if (chart === "funnel")
+    for (const includedPoint of includedPoints) {
+      const valueCell = includedPoint.values[selectedSeriesIndexes[0]];
+      typeof valueCell?.value == "number" &&
+        valueCell.value < 0 &&
+        addDiagnostic(
+          `${valueCell.address}: funnel values cannot be negative.`,
+          valueCell.address,
+        );
+    }
+  if (chart === "boxWhisker")
+    for (const seriesIndex of selectedSeriesIndexes) {
+      const numericCount = includedPoints.filter(
+        (point) => typeof point.values[seriesIndex].value == "number",
+      ).length;
+      numericCount > 0 &&
+        numericCount < 5 &&
+        diagnostics.push({
+          severity: "warning",
+          message: `${series[seriesIndex].name}: only ${numericCount} value${numericCount === 1 ? "" : "s"}; quartiles of fewer than five values are not meaningful.`,
+        });
+    }
   const population = {
       sourceRows: points.length,
       includedRows: includedPoints.length,
@@ -432,6 +508,109 @@ function inspectChartSource(sheet, object, getCellValue) {
         addDiagnostic(
           "Waterfall cumulative values exceed the finite calculation range.",
         ));
+  }
+  const numericOrNull = (value) =>
+    typeof value == "number" && Number.isFinite(value) ? value : null;
+  if (stackedChartKinds[chart] && selectedSeriesIndexes.length) {
+    const stackModel = stackSeries(
+      selectedSeriesIndexes.map((seriesIndex) =>
+        includedPoints.map((point) =>
+          numericOrNull(point.values[seriesIndex].value),
+        ),
+      ),
+      stackedChartKinds[chart].percent,
+      stackedChartKinds[chart].orientation === "area",
+    );
+    chartModel.stack = {
+      ...stackedChartKinds[chart],
+      seriesIndexes: selectedSeriesIndexes,
+      ...stackModel,
+    };
+    !Number.isFinite(stackModel.max - stackModel.min) &&
+      addDiagnostic("Stacked totals exceed the finite plotting range.");
+  }
+  if (chart === "radar" && selectedSeriesIndexes.length)
+    chartModel.radar = {
+      seriesIndexes: selectedSeriesIndexes,
+      axes: includedPoints.map((point) => point.label),
+    };
+  if (chart === "bubble" && selectedSeriesIndexes.length === 2) {
+    const bubbles = includedPoints
+      .map((point) => ({
+        row: point.row,
+        label: point.label,
+        x: numericOrNull(point.category.value),
+        y: numericOrNull(point.values[selectedSeriesIndexes[0]].value),
+        size: numericOrNull(point.values[selectedSeriesIndexes[1]].value),
+      }))
+      .filter(
+        (bubble) =>
+          bubble.x !== null &&
+          bubble.y !== null &&
+          bubble.size !== null &&
+          bubble.size >= 0,
+      );
+    chartModel.bubbles = bubbles;
+    bubbles.length ||
+      addDiagnostic(
+        "Bubble requires at least one row with numeric X, Y and size values.",
+      );
+  }
+  if (chart === "boxWhisker" && selectedSeriesIndexes.length) {
+    const quartileMethod = chartSettings.quartileMethod ?? "exclusive";
+    chartModel.boxes = selectedSeriesIndexes
+      .map((seriesIndex) => {
+        const stats = boxStats(
+          includedPoints
+            .map((point) => numericOrNull(point.values[seriesIndex].value))
+            .filter((value) => value !== null),
+          quartileMethod,
+        );
+        return stats
+          ? { series: series[seriesIndex].name, seriesIndex, ...stats }
+          : null;
+      })
+      .filter(Boolean);
+    chartModel.quartileMethod = quartileMethod;
+  }
+  if (chart === "funnel" && plottedValues.length) {
+    const funnel = funnelStages(
+      plottedValues.map((entry) => ({
+        label: entry.label,
+        row: entry.row,
+        value: Math.max(0, entry.value),
+      })),
+      { width: 1, height: 1 },
+    );
+    funnel
+      ? (chartModel.funnel = funnel.map(
+          ({ label, row, value, percentOfFirst, percentOfPrevious }) => ({
+            label,
+            row,
+            value,
+            percentOfFirst,
+            percentOfPrevious,
+          }),
+        ))
+      : addDiagnostic("Funnel requires at least one positive value.");
+  }
+  if ((chart === "treemap" || chart === "sunburst") && selectedSeriesIndexes.length === 1) {
+    const hierarchy = buildHierarchy(plottedValues);
+    hierarchy.negative.length &&
+      addDiagnostic(
+        `Row ${hierarchy.negative[0].row}: ${chart} values cannot be negative.`,
+      );
+    hierarchy.tooDeep &&
+      addDiagnostic(
+        `${chart} supports at most 6 hierarchy levels in a label (separate levels with " / ").`,
+      );
+    hierarchy.tooLarge &&
+      addDiagnostic(`${chart} supports at most 2,000 distinct groups.`);
+    hierarchy.root.children.length ||
+      hierarchy.negative.length ||
+      addDiagnostic(`${chart} requires at least one positive value.`);
+    chartModel.hierarchy = hierarchy.root;
+    chartModel.hierarchyDepth = hierarchy.maxDepth;
   }
   ["pie", "donut"].includes(chart) &&
     selectedSeriesIndexes.length === 1 &&

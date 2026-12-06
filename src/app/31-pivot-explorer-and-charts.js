@@ -22,6 +22,12 @@ import {
 } from "./04-cell-input-paste-and-fill.js";
 import { PivotStatusBadge } from "./29-worksheet-tools-and-pivot-panels.js";
 import {
+  advancedChartKinds,
+  chartKindLabels,
+  singleSeriesChartKinds,
+} from "./02d-chart-layouts.js";
+import { buildAdvancedChartLayout } from "./30b-advanced-chart-marks.js";
+import {
   pivotShowAsLabels,
   PivotChartFigure,
   formatPivotGroupLabel,
@@ -1390,7 +1396,29 @@ function ChartReportSvg({ report }) {
       }),
         flushSegment());
     };
-  if (report.kind === "pie" || report.kind === "donut") {
+  let advancedLayout = null;
+  if (advancedChartKinds.includes(report.kind))
+    try {
+      advancedLayout = buildAdvancedChartLayout(report, {
+        palette: pivotSeriesPalette,
+        formatNumber: formatPivotNumber,
+        buildAxisTicks: buildAxisTicks,
+      });
+    } catch (error) {
+      return i.jsxs("div", {
+        role: "img",
+        "aria-label": `${report.title}: chart unavailable`,
+        style: { background: "white", padding: 8, font: "12px Arial" },
+        children: [
+          i.jsx("strong", { children: `${report.title}: chart unavailable` }),
+          i.jsx("p", {
+            children: `The ${report.kind} chart could not be drawn from this data: ${error instanceof Error ? error.message : String(error)}`,
+          }),
+        ],
+      });
+    }
+  if (advancedLayout) marks.push(...advancedLayout.marks);
+  else if (report.kind === "pie" || report.kind === "donut") {
     const sliceValues = includedPoints.map((point) =>
         Number(point.values[includedSeries[0].index].value ?? 0),
       ),
@@ -1606,14 +1634,18 @@ function ChartReportSvg({ report }) {
         : report.kind === "waterfall"
           ? report.waterfall.map((step) => step.label)
           : includedPoints.map((point) => point.label),
-    legendLabels = isPieOrDonut
+    legendLabels = advancedLayout
+      ? advancedLayout.legend.labels
+      : isPieOrDonut
       ? includedPoints
           .filter(
             (point) => Number(point.values[includedSeries[0].index].value) > 0,
           )
           .map((point) => point.label)
       : includedSeries.map((series) => series.name),
-    legendColors = isPieOrDonut
+    legendColors = advancedLayout
+      ? advancedLayout.legend.colors
+      : isPieOrDonut
       ? includedPoints
           .filter(
             (point) => Number(point.values[includedSeries[0].index].value) > 0,
@@ -1696,6 +1728,7 @@ function ChartReportSvg({ report }) {
         }),
       !isSparkline &&
         !isPieOrDonut &&
+        !advancedLayout &&
         i.jsxs(i.Fragment, {
           children: [
             axisTicks.ticks.map((tick, tickIndex) =>
@@ -1905,13 +1938,7 @@ function ChartSettingsPanel({ object, report, update }) {
             value: object.chart,
             onChange: (event) => {
               const value = event.target.value,
-                isSingleSeriesChart = [
-                  "pie",
-                  "donut",
-                  "waterfall",
-                  "histogram",
-                  "sparkline",
-                ].includes(value);
+                isSingleSeriesChart = singleSeriesChartKinds.includes(value);
               update({
                 chart: value,
                 chartOptions: {
@@ -1947,8 +1974,9 @@ function ChartSettingsPanel({ object, report, update }) {
                 {
                   value: supportedChartKind,
                   children:
+                    chartKindLabels[supportedChartKind] ??
                     supportedChartKind[0].toUpperCase() +
-                    supportedChartKind.slice(1),
+                      supportedChartKind.slice(1),
                 },
                 supportedChartKind,
               ),
@@ -2145,6 +2173,46 @@ function ChartSettingsPanel({ object, report, update }) {
           }),
         ],
       }),
+      object.chart === "boxWhisker" &&
+        i.jsxs("label", {
+          children: [
+            i.jsx(LocalizedText, { children: "Quartile method" }),
+            i.jsxs("select", {
+              "aria-label": text("Quartile method"),
+              value: chartOptions.quartileMethod ?? "exclusive",
+              onChange: (event) =>
+                mergeChartOptions({ quartileMethod: event.target.value }),
+              lang: language("Quartile method"),
+              "data-ui-label": "Quartile method",
+              children: [
+                i.jsx("option", {
+                  value: "exclusive",
+                  children: "Exclusive median (Excel default)",
+                }),
+                i.jsx("option", {
+                  value: "inclusive",
+                  children: "Inclusive median",
+                }),
+              ],
+            }),
+          ],
+        }),
+      ["treemap", "sunburst"].includes(object.chart) &&
+        i.jsx("p", {
+          className: "dg-muted",
+          children: i.jsx(LocalizedText, {
+            children:
+              'Separate hierarchy levels in the category label with " / ", for example "Europe / France". Values must be positive.',
+          }),
+        }),
+      object.chart === "bubble" &&
+        i.jsx("p", {
+          className: "dg-muted",
+          children: i.jsx(LocalizedText, {
+            children:
+              "Bubble charts use a numeric X column, then the Y series, then the size series. Select exactly these two series.",
+          }),
+        }),
       object.chart === "histogram" &&
         i.jsxs("label", {
           children: [
