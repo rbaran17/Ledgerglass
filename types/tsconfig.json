@@ -14,9 +14,7 @@
       "@ledgerglass/workbook/mcp": ["./mcp.d.ts"],
       "@ledgerglass/workbook/node": ["./node.d.ts"],
       "@ledgerglass/workbook/source-gateway": ["./source-gateway.d.ts"],
-      "@ledgerglass/workbook/source-connectors": [
-        "./source-connectors.d.ts"
-      ]
+      "@ledgerglass/workbook/source-connectors": ["./source-connectors.d.ts"]
     }
   },
   "include": [
