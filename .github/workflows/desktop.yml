@@ -1,0 +1,136 @@
+name: Desktop app
+
+# Builds the Windows and macOS desktop applications from the committed dist/.
+# - Pull requests that touch the desktop shell: test and package, unsigned.
+# - Manual run: test and package; signed when the signing secrets are set.
+# - A version tag (v*): the same, and the installers are attached to a draft release.
+# See docs/DESKTOP.md for the secrets.
+
+on:
+  pull_request:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop.yml"
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Shell tests (Linux)
+            os: ubuntu-latest
+          - name: macOS app
+            os: macos-latest
+          - name: Windows app
+            os: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install exactly what the lockfile records
+        run: npm ci --no-audit --no-fund
+
+      - name: Test the shell from source
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a npm test; else npm test; fi
+
+      - name: Package for macOS
+        if: runner.os == 'macOS'
+        env:
+          MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID_SECRET: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD_SECRET: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID_SECRET: ${{ secrets.APPLE_TEAM_ID }}
+          SIGNING_ALLOWED: ${{ github.event_name != 'pull_request' }}
+        run: |
+          # Sign and notarize only outside pull requests and only when every secret is present.
+          if [ "$SIGNING_ALLOWED" = "true" ] && [ -n "$MAC_CERTIFICATE_P12_BASE64" ] && [ -n "$MAC_CERTIFICATE_PASSWORD" ]; then
+            export CSC_LINK="$MAC_CERTIFICATE_P12_BASE64"
+            export CSC_KEY_PASSWORD="$MAC_CERTIFICATE_PASSWORD"
+            if [ -n "$APPLE_ID_SECRET" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD_SECRET" ] && [ -n "$APPLE_TEAM_ID_SECRET" ]; then
+              export APPLE_ID="$APPLE_ID_SECRET"
+              export APPLE_APP_SPECIFIC_PASSWORD="$APPLE_APP_SPECIFIC_PASSWORD_SECRET"
+              export APPLE_TEAM_ID="$APPLE_TEAM_ID_SECRET"
+              echo "Signing and notarizing."
+            else
+              echo "::warning::Signing without notarization: the Apple ID secrets are not all set."
+            fi
+          else
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            echo "::notice::Building an unsigned macOS app."
+          fi
+          npm run dist:mac
+
+      - name: Package for Windows
+        if: runner.os == 'Windows'
+        run: npm run dist:win
+
+      - name: Test the packaged macOS app
+        if: runner.os == 'macOS'
+        run: |
+          LEDGERGLASS_DESKTOP_EXECUTABLE="$PWD/release/mac-arm64/Ledgerglass.app/Contents/MacOS/Ledgerglass" \
+            node --test tests/*.test.mjs
+
+      - name: Test the packaged Windows app
+        if: runner.os == 'Windows'
+        run: |
+          LEDGERGLASS_DESKTOP_EXECUTABLE="$PWD/release/win-unpacked/Ledgerglass.exe" \
+            node --test tests/*.test.mjs
+
+      - name: Keep the installers
+        if: runner.os != 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ledgerglass-${{ runner.os }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            desktop/release/*.dmg
+            desktop/release/*.zip
+            desktop/release/*.exe
+
+  release:
+    name: Attach installers to a draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+      - name: Create the draft release if there is none, then upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --title "Ledgerglass ${TAG#v}" --generate-notes
+          gh release upload "$TAG" installers/* --clobber

@@ -80,6 +80,10 @@ npm start
 
 Open **http://127.0.0.1:4173/** (add `?demo` or `?embedded`). Alternatively, open `Ledgerglass.html` directly in a desktop browser.
 
+### Desktop application
+
+Ledgerglass also runs as a Windows and macOS application: the same workbook in its own window, with **Open with** for `.xlsx` and `.csv` files. From a checkout, `cd desktop && npm ci && npm start`. Installers are built by the **Desktop app** workflow. See [docs/DESKTOP.md](docs/DESKTOP.md) for what it adds, how the page is confined, and signing.
+
 ### Requirements
 
 - Node.js **22.16 or later in the Node 22 family** and npm.
@@ -346,6 +350,7 @@ scripts/
   build-api-index.mjs  Generates docs/api/exports.md
   verify-*.mjs       The library, Node, example and agent checks
   worker-source-plugin.mjs  Build plugin for worker sources
+desktop/             Windows and macOS application (Electron shell, packaging, tests)
 deploy/              Container runtime, health checks, nginx config, Kubernetes templates and tests
 docs/
   LIBRARY.md         Building and embedding the library
@@ -353,8 +358,9 @@ docs/
   SOURCES.md         External data sources: protocol, gateway, connectors
   AGENT-UI.md        Agents: showing a workbook, and running the assistant (AG-UI, A2UI)
   MCP.md             MCP tools, configuration and integration
+  DESKTOP.md         The desktop application: building, confinement, signing
   assets/            Images used in this README
-.github/workflows/   CI and the live-demo deployment
+.github/workflows/   CI, the live-demo deployment and the desktop builds
 Dockerfile           Separate web and MCP build targets
 compose.yaml         Local gateway and scalable web service
 dist/                Committed production build
@@ -373,6 +379,7 @@ Embedded-Workbook.html  Launcher for the embedded mode
 - **Agents:** [docs/AGENT-UI.md](docs/AGENT-UI.md) (an agent showing a workbook through AG-UI or A2UI, and the assistant running on an AG-UI agent).
 - **MCP:** [docs/MCP.md](docs/MCP.md) (tools, configuration and integration).
 - **Source:** [src/README.md](src/README.md) (layout and recovery notes), [src/app/README.md](src/app/README.md) (editor modules).
+- **Desktop:** [docs/DESKTOP.md](docs/DESKTOP.md) (the Windows and macOS application, installers and signing).
 - **Docker:** [START-HERE-DOCKER.md](START-HERE-DOCKER.md) (container run and developer integration notes).
 - **History and licensing:** [HISTORY.md](HISTORY.md) (earlier remediation checkpoints), [LICENSE](LICENSE) (MIT), [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) (dependency licenses).
 

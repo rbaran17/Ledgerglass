@@ -1,0 +1,24 @@
+{
+  "name": "ledgerglass-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Ledgerglass as a desktop application for Windows and macOS",
+  "author": "Ledgerglass contributors",
+  "license": "MIT",
+  "homepage": "https://github.com/rbaran17/Ledgerglass",
+  "main": "main.cjs",
+  "scripts": {
+    "prepare-web": "node scripts/prepare-web.mjs",
+    "start": "npm run prepare-web && electron .",
+    "test": "npm run prepare-web && node --test tests/*.test.mjs",
+    "dist:mac": "npm run prepare-web && electron-builder --mac --publish never",
+    "dist:win": "npm run prepare-web && electron-builder --win --publish never",
+    "dist:dir": "npm run prepare-web && electron-builder --dir --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "playwright-core": "^1.50.0"
+  }
+}
