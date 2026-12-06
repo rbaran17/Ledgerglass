@@ -87,9 +87,12 @@ import {
   rewriteStructuredReferences,
 } from "./08-table-pivot-query-definitions.js";
 import {
-  addOpenRangeDependents,
   createDynamicReferenceFunctions,
   createOpenRangeReader,
+  createRangeMarkerIndex,
+  parseRangeMarker,
+  rangeMarkerMinCells,
+  rangesCoverCellKey,
 } from "./08b-dynamic-and-open-references.js";
 
 function evaluateWorkbookFormulas(
@@ -163,7 +166,16 @@ function evaluateWorkbookFormulas(
       ]),
     );
   let cellReadCount = 0,
-    spilledCellCount = 0;
+    spilledCellCount = 0,
+    // Bytes reserved for range matrices that the formulas now evaluating still
+    // hold; handed back to the budget when each of them finishes.
+    rangeBytesHeld = 0,
+    cachedMatrixCells = 0;
+  const rangeMatrixCache = new Map(),
+    reserveRangeBytes = (reservedBytes) => (
+      (rangeBytesHeld += reservedBytes),
+      budgetTracker.reserve(reservedBytes)
+    );
   const spillCandidateAddresses = new Map(),
     matrixFunctionPattern = new RegExp(
       `\\b(?:${[...matrixResultFunctionNames, "ISFORMULA", "TEXTBEFORE", "TEXTAFTER", ...installedExtensionFunctions.filter((installedExtensionFunction) => installedExtensionFunction.fn.result.type === "matrix").map((extensionFunction) => extensionFunction.name.replaceAll(".", "\\."))].join("|")})\\s*\\(`,
@@ -216,7 +228,10 @@ function evaluateWorkbookFormulas(
         parsingCells.has(`${busySheetId}:${busyAddress}`),
       isComputed: (computedSheetId, computedAddress) =>
         computedCellValues.has(`${computedSheetId}:${computedAddress}`),
-      budgetTracker: budgetTracker,
+      budgetTracker: {
+        reserve: reserveRangeBytes,
+        work: (workUnits) => budgetTracker.work(workUnits),
+      },
       calculationContext: calculationContext,
       accessPolicy: accessPolicy,
       externalSheetIds: externalSheetIds,
@@ -411,11 +426,57 @@ function evaluateWorkbookFormulas(
               throw issue("#REF!");
             if ((row - from.row + 1) * (col - from.col + 1) > 2e4)
               throw issue("#LIMIT!");
-            const reserveIssue = budgetTracker.reserve(
+            const reserveIssue = reserveRangeBytes(
               (row - from.row + 1) * (32 + (col - from.col + 1) * 8),
             );
             if (reserveIssue) throw issue(reserveIssue);
-            const rangeRows = [];
+            // A large range is one dependency (a range marker), recorded before
+            // its cells are read so a cycle through the range is seen.
+            (row - from.row + 1) * (col - from.col + 1) >=
+              rangeMarkerMinCells &&
+              openRangeReader.recordRange(rangeSheet.id, {
+                firstRow: from.row,
+                firstCol: from.col,
+                lastRow: row,
+                lastCol: col,
+              });
+            // Stored values are read straight from the sheet and charged as the
+            // whole-column reader charges them; formulas, spills and restricted
+            // reads go through readCell.
+            const canReadStored =
+                (row - from.row + 1) * (col - from.col + 1) >=
+                  rangeMarkerMinCells &&
+                !accessPolicy &&
+                !externalSheetIds.has(rangeSheet.id),
+              canReadBlank =
+                canReadStored &&
+                !spillCellValues.size &&
+                !spillCandidateAddresses.get(rangeSheet.id)?.length,
+              chargeStoredReads = (readCount) => {
+                if ((cellReadCount += readCount) > workbookLimits.maxCells)
+                  throw issue("#LIMIT!");
+                const workIssue =
+                  budgetTracker.work(Math.ceil(readCount / 32)) ??
+                  calculationContext?.check();
+                if (workIssue) throw issue(workIssue);
+              },
+              rangeCellCount = (row - from.row + 1) * (col - from.col + 1),
+              // A range of stored values only is the same for every formula
+              // that reads it, so the matrix is built once and copied.
+              matrixCacheKey = canReadBlank
+                ? `${rangeSheet.id}:${from.row}:${from.col}:${row}:${col}`
+                : undefined,
+              cachedRows =
+                matrixCacheKey && rangeMatrixCache.get(matrixCacheKey);
+            if (cachedRows) {
+              chargeStoredReads(rangeCellCount);
+              return cachedRows.map((cachedRow) => cachedRow.slice());
+            }
+            const rangeRows = [],
+              columnLetters = [];
+            for (let rangeColumn = from.col; rangeColumn <= col; rangeColumn++)
+              columnLetters.push(columnIndexToLetters(rangeColumn - 1));
+            let storedReads = 0;
             for (let rangeRow = from.row; rangeRow <= row; rangeRow++) {
               const rangeCells = [];
               for (
@@ -423,10 +484,26 @@ function evaluateWorkbookFormulas(
                 rangeColumn <= col;
                 rangeColumn++
               ) {
-                const cell = readCell(
-                  rangeSheet.id,
-                  `${columnIndexToLetters(rangeColumn - 1)}${rangeRow}`,
-                );
+                const rangeAddress = `${columnLetters[rangeColumn - from.col]}${rangeRow}`;
+                if (canReadStored) {
+                  const stored = rangeSheet.cells[rangeAddress];
+                  if (!stored || stored.raw === null) {
+                    if (canReadBlank) {
+                      storedReads++;
+                      rangeCells.push(null);
+                      continue;
+                    }
+                  } else if (
+                    stored.literal ||
+                    typeof stored.raw != "string" ||
+                    stored.raw.charCodeAt(0) !== 61
+                  ) {
+                    storedReads++;
+                    rangeCells.push(stored.raw);
+                    continue;
+                  }
+                }
+                const cell = readCell(rangeSheet.id, rangeAddress);
                 if (
                   isFormulaError(cell) &&
                   ["#LIMIT!", "#TIMEOUT!", "#BLOCKED!"].includes(cell.error)
@@ -435,6 +512,18 @@ function evaluateWorkbookFormulas(
                 rangeCells.push(cell);
               }
               rangeRows.push(rangeCells);
+            }
+            storedReads && chargeStoredReads(storedReads);
+            if (
+              matrixCacheKey &&
+              storedReads === rangeCellCount &&
+              cachedMatrixCells + rangeCellCount <= workbookLimits.maxCells
+            ) {
+              cachedMatrixCells += rangeCellCount;
+              rangeMatrixCache.set(
+                matrixCacheKey,
+                rangeRows.map((rangeRowCells) => rangeRowCells.slice()),
+              );
             }
             return rangeRows;
           },
@@ -596,7 +685,8 @@ function evaluateWorkbookFormulas(
         issue: issue,
         isIssue: isFormulaError,
         clock: clock,
-        readCell: (readSheetId, readAddress) => readCell(readSheetId, readAddress),
+        readCell: (readSheetId, readAddress) =>
+          readCell(readSheetId, readAddress),
         resolveRef: (reference, referenceEngine) => {
           const descriptor =
             reference && typeof reference == "object" && "ref" in reference
@@ -967,6 +1057,11 @@ function evaluateWorkbookFormulas(
         return cell.raw;
       const raw = cell.raw;
       calculationContext?.enter(cellKey);
+      // The cap on cell reads is per formula: a total over many subtotals is
+      // not charged for the reads its subtotals make. The work and time
+      // budgets still bound the whole calculation.
+      const cellReadsBefore = cellReadCount;
+      cellReadCount = 0;
       let formulaResult = (() => {
         if (
           activeFormulaCells.size + parsingCells.size >=
@@ -1022,7 +1117,8 @@ function evaluateWorkbookFormulas(
             }),
             issue("#NAME?")
           );
-        const size = activeFormulaCells.size;
+        const size = activeFormulaCells.size,
+          rangeBytesBefore = rangeBytesHeld;
         (activeFormulaCells.add(cellKey),
           readDependencies.set(cellKey, new Set()));
         let computedValue;
@@ -1214,10 +1310,13 @@ function evaluateWorkbookFormulas(
         } finally {
           (activeFormulaCells.delete(cellKey),
             readDependencies.delete(cellKey),
-            openReads.delete(cellKey));
+            openReads.delete(cellKey),
+            budgetTracker.release(rangeBytesHeld - rangeBytesBefore),
+            (rangeBytesHeld = rangeBytesBefore));
         }
         return computedValue;
       })();
+      cellReadCount = cellReadsBefore;
       const finalIssue =
         budgetTracker.value(formulaResult) ?? calculationContext?.check();
       return (
@@ -1316,6 +1415,7 @@ function evaluateWorkbookFormulas(
         referenceDiagnostics.delete(`${evalSheetId}:${evalAddress}`),
         namedFormulaDiagnostics.delete(`${evalSheetId}:${evalAddress}`));
       const expressionKey = `expression:${evalSheetId}:${evalAddress}`;
+      let expressionRangeBytesBefore = rangeBytesHeld;
       try {
         const evalSheet = sheetsById.get(evalSheetId),
           evalPosition = _t(evalAddress);
@@ -1364,7 +1464,8 @@ function evaluateWorkbookFormulas(
           )
         )
           return "#NAME?";
-        (activeFormulaCells.add(expressionKey),
+        ((expressionRangeBytesBefore = rangeBytesHeld),
+          activeFormulaCells.add(expressionKey),
           readDependencies.set(expressionKey, new Set()));
         const evalResult = evalIsReusable
             ? evaluateReusable(evalFormulaBody, evalSheetId, evalAddress)
@@ -1411,7 +1512,9 @@ function evaluateWorkbookFormulas(
               ? issue(error.message).error
               : issue("#ERROR!").error;
       } finally {
-        (budgetTracker.end(),
+        (budgetTracker.release(rangeBytesHeld - expressionRangeBytesBefore),
+          (rangeBytesHeld = expressionRangeBytesBefore),
+          budgetTracker.end(),
           activeFormulaCells.delete(expressionKey),
           readDependencies.delete(expressionKey),
           openReads.delete(expressionKey));
@@ -2098,14 +2201,25 @@ function recalculateWorkbookFormulas(
           dependentsByPrecedent.set(precedentKey, dependentKeys));
       }),
     );
-    addOpenRangeDependents(dependentsByPrecedent, affectedKeys);
-    const changeQueue = [...affectedKeys];
-    for (let queueIndex = 0; queueIndex < changeQueue.length; queueIndex++)
+    // Range markers connect a changed cell, blank or not, to every formula that
+    // read a range holding it. A formula cell that changes only because its own
+    // inputs changed is looked up too, so the walk below follows it into the
+    // ranges it sits in.
+    const rangeMarkerIndex = createRangeMarkerIndex(dependentsByPrecedent),
+      changeQueue = [...affectedKeys],
+      queueDependent = (dependentKey) =>
+        affectedKeys.has(dependentKey) ||
+        (affectedKeys.add(dependentKey), changeQueue.push(dependentKey));
+    for (let queueIndex = 0; queueIndex < changeQueue.length; queueIndex++) {
       for (const dependentKey of dependentsByPrecedent.get(
         changeQueue[queueIndex],
       ) ?? [])
-        affectedKeys.has(dependentKey) ||
-          (affectedKeys.add(dependentKey), changeQueue.push(dependentKey));
+        queueDependent(dependentKey);
+      rangeMarkerIndex.forEachDependent(
+        changeQueue[queueIndex],
+        queueDependent,
+      );
+    }
     affectedKeys.forEach((affectedKey) => {
       formulas.has(affectedKey) && dirtyFormulaKeys.add(affectedKey);
     });
@@ -2120,6 +2234,7 @@ function recalculateWorkbookFormulas(
       ));
   });
   const baseValues = new Map(values),
+    rangeRectsByFormula = new Map(),
     cycles = [],
     cycleCells = new Set();
   let isRunning = true,
@@ -2147,6 +2262,21 @@ function recalculateWorkbookFormulas(
           const currentFormulaKey = evaluationStack.at(-1);
           if (!isRunning || !currentFormulaKey) return;
           const currentDependencies = dependencies.get(currentFormulaKey);
+          // A cell inside a range the formula already depends on as a range
+          // marker needs no edge of its own: the marker names it.
+          if (referencedKey.includes(":@")) {
+            const markerRect = parseRangeMarker(referencedKey);
+            if (markerRect) {
+              const heldRects = rangeRectsByFormula.get(currentFormulaKey);
+              heldRects
+                ? heldRects.push(markerRect)
+                : rangeRectsByFormula.set(currentFormulaKey, [markerRect]);
+            }
+          } else {
+            const heldRects = rangeRectsByFormula.get(currentFormulaKey);
+            if (heldRects && rangesCoverCellKey(heldRects, referencedKey))
+              return;
+          }
           currentDependencies.has(referencedKey) ||
             (dependencyEdgeCount >= j5
               ? (stopError = "#LIMIT!")
@@ -2160,6 +2290,7 @@ function recalculateWorkbookFormulas(
         },
         enter(enteredKey) {
           (evaluationStack.push(enteredKey),
+            rangeRectsByFormula.delete(enteredKey),
             (dependencyEdgeCount -= dependencies.get(enteredKey)?.size ?? 0),
             dependencies.set(enteredKey, new Set()),
             evaluationCounts.set(
