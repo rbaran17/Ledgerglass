@@ -2,6 +2,7 @@ import {
   coerceValueToText,
   flattenNestedValues,
 } from "../02-text-and-financial-functions.js";
+import { additionalMatrixFunctionNames } from "../02b-additional-functions.js";
 import qre from "fast-formula-parser";
 import formulaOperators from "fast-formula-parser/formulas/operators.js";
 import { unwrapDefaultExport } from "../01-schemas-date-functions-and-validation.js";
@@ -2284,6 +2285,9 @@ const modernFunctionNames = [
         compareSortValues(leftKey, rightKey)) * sortDirection
     );
   };
+
+// Functions from the additional-function module that return arrays and can spill.
+matrixResultFunctionNames.push(...additionalMatrixFunctionNames);
 
 export {
   notRegressionSentinel,

@@ -27,6 +27,10 @@ import {
   modernFunctionNames,
   matrixResultFunctionNames,
 } from "./02-formula-function-evaluators.js";
+import {
+  evaluateLambdaHelper,
+  lambdaHelperFunctionNames,
+} from "../02b-additional-functions.js";
 
 function evaluateDefinedNameFunction(functionName, argRefs, evaluationContext) {
   if (!modernFunctionNames.includes(functionName))
@@ -1600,6 +1604,8 @@ function insertDefinedNamesIntoWorkbookXml(workbookXml, builtinNameXml) {
       );
 }
 const localBindingFunctionNames = ["LET", "LAMBDA"],
+  // Marks LAMBDA parameters that were omitted in the call, for ISOMITTED.
+  lambdaOmittedPrefix = "\u0000omitted:",
   reusableFormulaLimits = {
     depth: 64,
     calls: 1024,
@@ -1789,7 +1795,7 @@ function evaluateReusableFormula(
         activeNameKeys.delete(nameKey);
       }
     },
-    callLambda = (closure, args, lambdaDepth) => {
+    callLambda = (closure, args, lambdaDepth, omittedFlags) => {
       if (!isFormulaClosure(closure))
         return raiseCalcError(
           "#VALUE!",
@@ -1807,8 +1813,13 @@ function evaluateReusableFormula(
         );
       const closureEnvironment = new Map(closure.environment);
       return (
-        closure.parameters.forEach((parameter, index) =>
-          closureEnvironment.set(parameter, retainValues(args[index])),
+        closure.parameters.forEach(
+          (parameter, index) => (
+            closureEnvironment.set(parameter, retainValues(args[index])),
+            omittedFlags?.[index]
+              ? closureEnvironment.set(lambdaOmittedPrefix + parameter, true)
+              : closureEnvironment.delete(lambdaOmittedPrefix + parameter)
+          ),
         ),
         evaluateTokens(
           closure.body,
@@ -1883,6 +1894,51 @@ function evaluateReusableFormula(
           node.callee.kind === "symbol" &&
           !node.callee.qualifier &&
           localBindings.has(normalizeBindingName(node.callee.name));
+      if (!isLocalCallee && functionName === "ISOMITTED") {
+        const omittedTokens = dropBlankTextTokens(node.args[0] ?? []),
+          omittedName =
+            node.args.length === 1 &&
+            omittedTokens.length === 1 &&
+            omittedTokens[0].kind === "symbol" &&
+            !omittedTokens[0].qualifier
+              ? normalizeBindingName(omittedTokens[0].name)
+              : undefined;
+        return omittedName !== undefined && localBindings.has(omittedName)
+          ? localBindings.has(lambdaOmittedPrefix + omittedName)
+          : evaluationContext.issue("#VALUE!");
+      }
+      if (
+        !isLocalCallee &&
+        lambdaHelperFunctionNames.includes(functionName) &&
+        evaluationContext.supported.has(functionName)
+      ) {
+        const helperArguments = node.args.map((arg) =>
+            dropBlankTextTokens(arg).length
+              ? evaluateTokens(
+                  arg,
+                  source,
+                  localBindings,
+                  sheetId,
+                  callDepth + 1,
+                )
+              : null,
+          ),
+          helperResult = evaluateLambdaHelper(
+            functionName,
+            helperArguments,
+            (helperClosure, helperValues) =>
+              callLambda(helperClosure, helperValues, callDepth),
+            {
+              issue: evaluationContext.issue,
+              isIssue: evaluationContext.isIssue,
+              isClosure: isFormulaClosure,
+            },
+          );
+        return (
+          evaluationContext.step?.("function", functionName, helperResult),
+          helperResult
+        );
+      }
       if (
         !isLocalCallee &&
         functionName === "IF" &&
@@ -2000,7 +2056,12 @@ function evaluateReusableFormula(
             ? evaluateTokens(arg, source, localBindings, sheetId, callDepth + 1)
             : null,
         ),
-        callResult = callLambda(calleeValue, argumentValues, callDepth);
+        callResult = callLambda(
+          calleeValue,
+          argumentValues,
+          callDepth,
+          node.args.map((arg) => !dropBlankTextTokens(arg).length),
+        );
       return (
         evaluationContext.step?.(
           "function",

@@ -1,4 +1,8 @@
 import { buildSnapshotGuard } from "./03-workbook-model.js";
+import {
+  additionalFunctionDescriptions,
+  additionalFunctionSignatures,
+} from "./02b-additional-functions.js";
 import { X, Palette, FileText, Printer } from "lucide-react";
 import i from "react/jsx-runtime";
 import ne from "react";
@@ -1564,6 +1568,9 @@ function applyFormulaCompletion(value, completion) {
     caret: completion.start + insertedText.length,
   };
 }
+
+Object.assign(functionArgumentSignatures, additionalFunctionSignatures);
+Object.assign(functionDescriptions, additionalFunctionDescriptions);
 
 export {
   functionDescriptions,
