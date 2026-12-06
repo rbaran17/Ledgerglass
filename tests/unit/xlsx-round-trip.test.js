@@ -734,6 +734,174 @@ describe("charts", () => {
   });
 });
 
+describe("stacked, radar and bubble charts", () => {
+  const stackedKinds = [
+    ["stackedColumn", "barChart", "stacked", "col"],
+    ["stackedBar", "barChart", "stacked", "bar"],
+    ["stackedArea", "areaChart", "stacked", undefined],
+    ["percentColumn", "barChart", "percentStacked", "col"],
+    ["percentBar", "barChart", "percentStacked", "bar"],
+    ["percentArea", "areaChart", "percentStacked", undefined],
+  ];
+  const kindObject = (kind, extra = {}) =>
+    chartObject(kind, {
+      chartOptions: {
+        xTitle: "Period",
+        yTitle: "Amount",
+        altText: `A ${kind} chart`,
+        ...extra,
+      },
+    });
+
+  for (const [kind, group, grouping, direction] of stackedKinds) {
+    describe(kind, () => {
+      test(`is written as ${group} with grouping ${grouping}`, async () => {
+        const { parts, warnings } = await exportParts(
+          dataWorkbook([kindObject(kind)]),
+        );
+        const chartXml = text(parts, "xl/charts/chart1.xml");
+        expect(chartXml).toContain(`<c:${group}>`);
+        expect(chartXml).toContain(`<c:grouping val="${grouping}"/>`);
+        if (direction) {
+          expect(chartXml).toContain(`<c:barDir val="${direction}"/>`);
+          expect(chartXml).toContain('<c:overlap val="100"/>');
+        } else expect(chartXml).not.toContain("<c:overlap");
+        expect(chartXml.match(/<c:ser>/g)).toHaveLength(2);
+        expect(chartXml).toContain("<c:f>'Sheet1'!$B$2:$B$5</c:f>");
+        expect(chartXml).toContain("<c:f>'Sheet1'!$C$2:$C$5</c:f>");
+        expect(chartXml).toContain("<a:t>Period</a:t>");
+        expect(chartXml).toContain("<a:t>Amount</a:t>");
+        expect(chartXml.includes('<c:numFmt formatCode="0%" sourceLinked="0"/>')).toBe(
+          grouping === "percentStacked",
+        );
+        expect(text(parts, "xl/drawings/drawing1.xml")).toContain(
+          `descr="A ${kind} chart"`,
+        );
+        expect(warnings.join("\n")).not.toContain("not written to XLSX");
+        assertPackageIsConsistent(parts);
+      });
+
+      test("imports back as the same chart", async () => {
+        const original = dataWorkbook([kindObject(kind)]);
+        const { sheet, imported } = await roundTrip(original);
+        expect(chartOf(sheet)).toHaveLength(1);
+        expect(withoutId(chartOf(sheet)[0])).toEqual(
+          withoutId(original.sheets[0].objects[0]),
+        );
+        expect(imported.warnings.join("\n")).not.toMatch(
+          /not imported|side by side|unstacked/,
+        );
+      });
+    });
+  }
+
+  describe("radar", () => {
+    const build = () =>
+      dataWorkbook([
+        chartObject("radar", {
+          chartOptions: { altText: "Radar of revenue and cost" },
+        }),
+      ]);
+    test("is written as a radarChart with the marker style", async () => {
+      const { parts, warnings } = await exportParts(build());
+      const chartXml = text(parts, "xl/charts/chart1.xml");
+      expect(chartXml).toContain('<c:radarChart><c:radarStyle val="marker"/>');
+      expect(chartXml.match(/<c:ser>/g)).toHaveLength(2);
+      expect(chartXml).toContain("<c:f>'Sheet1'!$A$2:$A$5</c:f>");
+      expect(chartXml).toContain("<c:catAx>");
+      expect(warnings.join("\n")).not.toContain("not written to XLSX");
+      assertPackageIsConsistent(parts);
+    });
+    test("imports back as the same chart", async () => {
+      const original = build();
+      const { sheet } = await roundTrip(original);
+      expect(withoutId(chartOf(sheet)[0])).toEqual(
+        withoutId(original.sheets[0].objects[0]),
+      );
+    });
+  });
+
+  describe("bubble", () => {
+    const build = (extra = {}) =>
+      dataWorkbook(
+        [
+          chartObject("bubble", {
+            chartOptions: { xTitle: "Distance", yTitle: "Revenue", ...extra },
+          }),
+        ],
+        true,
+      );
+    test("writes X, Y and size from the X column and the two series", async () => {
+      const { parts, warnings } = await exportParts(build());
+      const chartXml = text(parts, "xl/charts/chart1.xml");
+      expect(chartXml).toContain("<c:bubbleChart>");
+      expect(chartXml.match(/<c:ser>/g)).toHaveLength(1);
+      expect(chartXml).toContain(
+        "<c:xVal><c:numRef><c:f>'Sheet1'!$A$2:$A$5</c:f>",
+      );
+      expect(chartXml).toContain(
+        "<c:yVal><c:numRef><c:f>'Sheet1'!$B$2:$B$5</c:f>",
+      );
+      expect(chartXml).toContain(
+        "<c:bubbleSize><c:numRef><c:f>'Sheet1'!$C$2:$C$5</c:f>",
+      );
+      expect(chartXml).toContain("<c:f>'Sheet1'!$B$1</c:f>");
+      expect(chartXml.match(/<c:valAx>/g)).toHaveLength(2);
+      expect(warnings.join("\n")).not.toContain("not written to XLSX");
+      assertPackageIsConsistent(parts);
+    });
+    test("imports back as the same chart", async () => {
+      const original = build();
+      const { sheet, imported } = await roundTrip(original);
+      expect(withoutId(chartOf(sheet)[0])).toEqual(
+        withoutId(original.sheets[0].objects[0]),
+      );
+      expect(imported.warnings.join("\n")).not.toMatch(/not imported/);
+    });
+    test("a bubble chart that does not follow the X, Y, size layout is named and not written", async () => {
+      const original = dataWorkbook(
+        [
+          chartObject("bubble", { range: "A1:B5", label: "Too few" }),
+          chartObject("bubble", { label: "Text X" }),
+        ],
+        false,
+      );
+      const { parts, warnings } = await exportParts(original);
+      expect(warnings).toEqual(
+        expect.arrayContaining([
+          "Too few: a bubble chart needs an X column followed by exactly two series (Y values, then sizes); it is not written to XLSX.",
+          "Text X: bubble X values must all be numbers; it is not written to XLSX.",
+        ]),
+      );
+      expect(Object.keys(parts).filter((path) => /charts\/chart/.test(path))).toEqual(
+        [],
+      );
+    });
+  });
+
+  test("box and whisker, funnel, treemap and sunburst are named and not written", async () => {
+    const original = dataWorkbook(
+      ["boxWhisker", "funnel", "treemap", "sunburst"].map((kind) =>
+        chartObject(kind, { range: "A1:B5", label: kind }),
+      ),
+    );
+    const { parts, warnings } = await exportParts(original);
+    for (const kind of ["boxWhisker", "funnel", "treemap", "sunburst"])
+      expect(warnings).toContain(
+        `${kind}: ${kind} charts use a chart format (Excel's newer chartex part) that this export does not write; retain the JSON workbook.`,
+      );
+    expect(Object.keys(parts).filter((path) => /charts\//.test(path))).toEqual(
+      [],
+    );
+    const note = warnings.find((warning) => warning.startsWith("XLSX exported"));
+    expect(note).toContain(
+      "scatter, combo, stacked and 100% stacked column, bar and area, radar and bubble charts",
+    );
+    expect(note).toContain("box and whisker, funnel, treemap and sunburst");
+    assertPackageIsConsistent(parts);
+  });
+});
+
 describe("charts written by Excel", () => {
   const excelChartXml = (groups, extra = "") =>
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${officeRelationships}"><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>Sales</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea>${groups}</c:plotArea>${extra}<c:plotVisOnly val="1"/></c:chart></c:chartSpace>`;
@@ -796,30 +964,28 @@ describe("charts written by Excel", () => {
     );
   });
 
-  test("stacked series are imported side by side and reported", async () => {
+  test("stacked series are imported as a stacked chart, with no warning", async () => {
     const { workbook, warnings } = await withExcelChart(
       excelChartXml(
         `<c:barChart><c:barDir val="col"/><c:grouping val="stacked"/>${series(0, "B")}${series(1, "C")}<c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/></c:catAx><c:valAx><c:axId val="2"/></c:valAx>`,
       ),
       twoCell,
     );
-    expect(workbook.sheets[0].objects[0].chart).toBe("column");
-    expect(warnings.join("\n")).toMatch(
-      /stacked series are imported side by side/,
-    );
+    expect(workbook.sheets[0].objects[0].chart).toBe("stackedColumn");
+    expect(warnings.join("\n")).not.toMatch(/side by side|imported unstacked/);
   });
 
   test("a chart that cannot be represented is reported and the rest of the file imports", async () => {
     const { workbook, warnings } = await withExcelChart(
       excelChartXml(
-        `<c:radarChart><c:radarStyle val="standard"/>${series(0, "B")}<c:axId val="1"/><c:axId val="2"/></c:radarChart>`,
+        `<c:surfaceChart><c:wireframe val="0"/>${series(0, "B")}<c:axId val="1"/><c:axId val="2"/></c:surfaceChart>`,
       ),
       twoCell,
     );
     expect(workbook.sheets[0].objects ?? []).toEqual([]);
     expect(workbook.sheets[0].cells.B2.raw).toBe(100);
     expect(warnings.join("\n")).toMatch(
-      /Chart 1: radar charts are not imported/,
+      /Chart 1: surface charts are not imported/,
     );
     expect(warnings.join("\n")).toMatch(
       /1 of 1 chart\(s\) in the source were not imported/,
@@ -837,6 +1003,117 @@ describe("charts written by Excel", () => {
     expect(warnings.join("\n")).toMatch(
       /reads from another worksheet \(Elsewhere\)/,
     );
+  });
+
+  describe("stacked, radar and bubble groupings", () => {
+    const bubbleSer = (yColumn, sizeColumn, xColumn = "A") =>
+      `<c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:strRef><c:f>Sheet1!$${yColumn}$1</c:f></c:strRef></c:tx><c:xVal><c:numRef><c:f>Sheet1!$${xColumn}$2:$${xColumn}$5</c:f></c:numRef></c:xVal><c:yVal><c:numRef><c:f>Sheet1!$${yColumn}$2:$${yColumn}$5</c:f></c:numRef></c:yVal><c:bubbleSize><c:numRef><c:f>Sheet1!$${sizeColumn}$2:$${sizeColumn}$5</c:f></c:numRef></c:bubbleSize></c:ser>`;
+    const axisIds = '<c:axId val="1"/><c:axId val="2"/>';
+    const catVal =
+      '<c:catAx><c:axId val="1"/></c:catAx><c:valAx><c:axId val="2"/></c:valAx>';
+    const valVal =
+      '<c:valAx><c:axId val="1"/></c:valAx><c:valAx><c:axId val="2"/></c:valAx>';
+
+    test("stacked and percent-stacked bar and column map to the stacked kinds", async () => {
+      const cases = [
+        ["bar", "stacked", "stackedBar"],
+        ["bar", "percentStacked", "percentBar"],
+        ["col", "stacked", "stackedColumn"],
+        ["col", "percentStacked", "percentColumn"],
+      ];
+      for (const [direction, grouping, expected] of cases) {
+        const { workbook, warnings } = await withExcelChart(
+          excelChartXml(
+            `<c:barChart><c:barDir val="${direction}"/><c:grouping val="${grouping}"/>${series(0, "B")}${series(1, "C")}${axisIds}<c:overlap val="100"/></c:barChart>${catVal}`,
+          ),
+          twoCell,
+        );
+        expect(workbook.sheets[0].objects[0].chart).toBe(expected);
+        expect(warnings.join("\n")).not.toMatch(/side by side|unstacked/);
+      }
+    });
+
+    test("stacked and percent-stacked area map to the stacked kinds", async () => {
+      for (const [grouping, expected] of [
+        ["stacked", "stackedArea"],
+        ["percentStacked", "percentArea"],
+        ["standard", "area"],
+      ]) {
+        const { workbook } = await withExcelChart(
+          excelChartXml(
+            `<c:areaChart><c:grouping val="${grouping}"/>${series(0, "B")}${series(1, "C")}${axisIds}</c:areaChart>${catVal}`,
+          ),
+          twoCell,
+        );
+        expect(workbook.sheets[0].objects[0].chart).toBe(expected);
+      }
+    });
+
+    test("a stacked line, which the app has no kind for, is imported unstacked and reported", async () => {
+      const { workbook, warnings } = await withExcelChart(
+        excelChartXml(
+          `<c:lineChart><c:grouping val="stacked"/>${series(0, "B")}${series(1, "C")}${axisIds}</c:lineChart>${catVal}`,
+        ),
+        twoCell,
+      );
+      expect(workbook.sheets[0].objects[0].chart).toBe("line");
+      expect(warnings.join("\n")).toMatch(
+        /stacked line series are imported unstacked/,
+      );
+    });
+
+    test("a radar chart in any style imports as a radar chart", async () => {
+      for (const style of ["marker", "filled", "standard"]) {
+        const { workbook } = await withExcelChart(
+          excelChartXml(
+            `<c:radarChart><c:radarStyle val="${style}"/>${series(0, "B")}${series(1, "C")}${axisIds}</c:radarChart>${catVal}`,
+          ),
+          twoCell,
+        );
+        expect(workbook.sheets[0].objects[0]).toMatchObject({
+          chart: "radar",
+          range: "A1:C5",
+          headers: true,
+        });
+      }
+    });
+
+    test("a bubble chart with one Y series and one size series imports", async () => {
+      const { workbook } = await withExcelChart(
+        excelChartXml(
+          `<c:bubbleChart>${bubbleSer("B", "C")}${axisIds}</c:bubbleChart>${valVal}`,
+        ),
+        twoCell,
+      );
+      expect(workbook.sheets[0].objects[0]).toMatchObject({
+        chart: "bubble",
+        range: "A1:C5",
+        headers: true,
+      });
+    });
+
+    test("bubble charts that do not follow the X, Y, size layout are skipped by name", async () => {
+      const two = await withExcelChart(
+        excelChartXml(
+          `<c:bubbleChart>${bubbleSer("B", "C")}${bubbleSer("C", "B")}${axisIds}</c:bubbleChart>${valVal}`,
+        ),
+        twoCell,
+      );
+      expect(two.workbook.sheets[0].objects ?? []).toEqual([]);
+      expect(two.warnings.join("\n")).toMatch(
+        /Chart 1: a bubble chart with 2 series is not imported/,
+      );
+      const reversed = await withExcelChart(
+        excelChartXml(
+          `<c:bubbleChart>${bubbleSer("C", "B")}${axisIds}</c:bubbleChart>${valVal}`,
+        ),
+        twoCell,
+      );
+      expect(reversed.workbook.sheets[0].objects ?? []).toEqual([]);
+      expect(reversed.warnings.join("\n")).toMatch(
+        /Chart 1: the bubble sizes sit left of the Y values/,
+      );
+    });
   });
 });
 
@@ -908,7 +1185,7 @@ describe("export warnings", () => {
       warning.startsWith("XLSX exported with supported values"),
     );
     expect(general).toBe(
-      "XLSX exported with supported values, formulas, styles, page layout, outline groups, dynamic-array formulas, pictures, shapes and column, bar, line, area, pie, donut, scatter and combo charts. Keep native JSON for editable review history, workbook links, PivotTables, every other chart type, and application metadata. Number formats may differ in Excel. External-action formulas are saved as text.",
+      "XLSX exported with supported values, formulas, styles, page layout, outline groups, dynamic-array formulas, pictures, shapes and column, bar, line, area, pie, donut, scatter, combo, stacked and 100% stacked column, bar and area, radar and bubble charts. Keep native JSON for editable review history, workbook links, PivotTables, every other chart type (including box and whisker, funnel, treemap and sunburst, which use a chart format this export does not write), and application metadata. Number formats may differ in Excel. External-action formulas are saved as text.",
     );
   });
 

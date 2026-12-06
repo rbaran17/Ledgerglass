@@ -1879,7 +1879,7 @@ function applyHyperlinkXml(xlsxBytes, sheets) {
 async function exportWorkbookToXlsx(workbook) {
   const xlsxWorkbookPackage = [
     `Date calculations use the Gregorian ${normalizeDatePolicy(workbook.datePolicy).dateSystem} serial system, preserved in XLSX. Native JSON retains the explicit text-date order and calculation time zone; XLSX does not retain that policy or the calculation clock evidence. DATEVALUE/VALUE text interpretation and TODAY/NOW results may change in Excel. Export calculation evidence separately and review calendar-sensitive formulas.`,
-    "XLSX exported with supported values, formulas, styles, page layout, outline groups, dynamic-array formulas, pictures, shapes and column, bar, line, area, pie, donut, scatter and combo charts. Keep native JSON for editable review history, workbook links, PivotTables, every other chart type, and application metadata. Number formats may differ in Excel. External-action formulas are saved as text.",
+    "XLSX exported with supported values, formulas, styles, page layout, outline groups, dynamic-array formulas, pictures, shapes and column, bar, line, area, pie, donut, scatter, combo, stacked and 100% stacked column, bar and area, radar and bubble charts. Keep native JSON for editable review history, workbook links, PivotTables, every other chart type (including box and whisker, funnel, treemap and sunburst, which use a chart format this export does not write), and application metadata. Number formats may differ in Excel. External-action formulas are saved as text.",
   ];
   (workbook.styleCatalog ||
     workbook.sheets.some((sheet) =>

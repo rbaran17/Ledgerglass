@@ -869,7 +869,26 @@ const writableChartKinds = new Set([
   "donut",
   "scatter",
   "combo",
+  "stackedColumn",
+  "stackedBar",
+  "stackedArea",
+  "percentColumn",
+  "percentBar",
+  "percentArea",
+  "radar",
+  "bubble",
 ]);
+// Kinds stored in Excel's newer chartex format, which this export does not write.
+const chartExKinds = new Set(["boxWhisker", "funnel", "treemap", "sunburst"]);
+// DrawingML grouping, bar direction and chart element of the stacked kinds.
+const stackedWriteKinds = {
+  stackedColumn: { element: "barChart", dir: "col", grouping: "stacked" },
+  stackedBar: { element: "barChart", dir: "bar", grouping: "stacked" },
+  stackedArea: { element: "areaChart", grouping: "stacked" },
+  percentColumn: { element: "barChart", dir: "col", grouping: "percentStacked" },
+  percentBar: { element: "barChart", dir: "bar", grouping: "percentStacked" },
+  percentArea: { element: "areaChart", grouping: "percentStacked" },
+};
 const quotedSheetName = (name) => `'${name.replace(/'/g, "''")}'`;
 const absoluteRef = (sheetName, firstCol, firstRow, lastCol, lastRow) => {
   const cell = (column, row) => `$${columnIndexToLetters(column)}$${row + 1}`;
@@ -909,6 +928,10 @@ const titleXml = (text, size) =>
  */
 function buildChartPart(sheet, object, getValue) {
   const label = object.label || object.chart;
+  if (chartExKinds.has(object.chart))
+    return {
+      reason: `${label}: ${object.chart} charts use a chart format (Excel's newer chartex part) that this export does not write; retain the JSON workbook.`,
+    };
   if (!writableChartKinds.has(object.chart))
     return {
       reason: `${label}: ${object.chart} charts are not written to XLSX; retain the JSON workbook.`,
@@ -954,6 +977,10 @@ function buildChartPart(sheet, object, getValue) {
     return {
       reason: `${label}: a ${object.chart} chart needs exactly one series; it is not written to XLSX.`,
     };
+  if (object.chart === "bubble" && (!hasCategories || series.length !== 2))
+    return {
+      reason: `${label}: a bubble chart needs an X column followed by exactly two series (Y values, then sizes); it is not written to XLSX.`,
+    };
   const refTo = (col, firstRow, lastRow) =>
     absoluteRef(sheet.name, col, firstRow, col, lastRow);
   const valueNumbers = (col) => {
@@ -981,6 +1008,13 @@ function buildChartPart(sheet, object, getValue) {
         ? `<c:${tag}><c:numRef><c:f>${xmlText(categoryFormula)}</c:f>${numberCache(categoryValues)}</c:numRef></c:${tag}>`
         : `<c:${tag}><c:strRef><c:f>${xmlText(categoryFormula)}</c:f>${stringCache(categoryValues.map((value) => (value === null ? "" : String(value))))}</c:strRef></c:${tag}>`
       : "";
+  if (
+    object.chart === "bubble" &&
+    !categoryValues.every((value) => typeof value == "number")
+  )
+    return {
+      reason: `${label}: bubble X values must all be numbers; it is not written to XLSX.`,
+    };
   const nameXml = (entry) =>
     entry.fromHeader
       ? `<c:tx><c:strRef><c:f>${xmlText(refTo(entry.col, range.firstRow, range.firstRow))}</c:f>${stringCache([entry.name])}</c:strRef></c:tx>`
@@ -996,14 +1030,29 @@ function buildChartPart(sheet, object, getValue) {
       return `<c:ser>${head}${categoryXml("cat")}${valuesXml(entry)}<c:smooth val="0"/></c:ser>`;
     if (kind === "scatter")
       return `<c:ser>${head}<c:spPr><a:ln w="19050"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="6"/></c:marker>${categoryXml("xVal")}${valuesXml(entry, "yVal")}<c:smooth val="0"/></c:ser>`;
+    if (kind === "radar")
+      return `<c:ser>${head}<c:marker><c:symbol val="circle"/><c:size val="5"/></c:marker>${categoryXml("cat")}${valuesXml(entry)}</c:ser>`;
     return `<c:ser>${head}${categoryXml("cat")}${valuesXml(entry)}</c:ser>`;
   };
   const axisIds = ['<c:axId val="50010"/>', '<c:axId val="50020"/>'].join("");
-  const isScatter = object.chart === "scatter",
-    isHorizontal = object.chart === "bar",
+  const stacked = stackedWriteKinds[object.chart],
+    isBubble = object.chart === "bubble",
+    isScatter = object.chart === "scatter" || isBubble,
+    isHorizontal = object.chart === "bar" || stacked?.dir === "bar",
+    isPercent = stacked?.grouping === "percentStacked",
     isPie = ["pie", "donut"].includes(object.chart);
   let plot = "";
-  if (object.chart === "column" || isHorizontal)
+  if (stacked)
+    plot =
+      stacked.element === "barChart"
+        ? `<c:barChart><c:barDir val="${stacked.dir}"/><c:grouping val="${stacked.grouping}"/><c:varyColors val="0"/>${series.map((entry) => seriesXml(entry, "bar")).join("")}<c:gapWidth val="150"/><c:overlap val="100"/>${axisIds}</c:barChart>`
+        : `<c:areaChart><c:grouping val="${stacked.grouping}"/><c:varyColors val="0"/>${series.map((entry) => seriesXml(entry, "area")).join("")}${axisIds}</c:areaChart>`;
+  else if (object.chart === "radar")
+    plot = `<c:radarChart><c:radarStyle val="marker"/><c:varyColors val="0"/>${series.map((entry) => seriesXml(entry, "radar")).join("")}${axisIds}</c:radarChart>`;
+  else if (isBubble) {
+    const [yEntry, sizeEntry] = series;
+    plot = `<c:bubbleChart><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/>${nameXml(yEntry)}<c:invertIfNegative val="0"/>${categoryXml("xVal")}${valuesXml(yEntry, "yVal")}${valuesXml(sizeEntry, "bubbleSize")}<c:bubble3D val="0"/></c:ser><c:bubbleScale val="100"/><c:showNegBubbles val="0"/>${axisIds}</c:bubbleChart>`;
+  } else if (object.chart === "column" || isHorizontal)
     plot = `<c:barChart><c:barDir val="${isHorizontal ? "bar" : "col"}"/><c:grouping val="clustered"/><c:varyColors val="0"/>${series.map((entry) => seriesXml(entry, "bar")).join("")}<c:gapWidth val="150"/>${axisIds}</c:barChart>`;
   else if (object.chart === "line")
     plot = `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${series.map((entry) => seriesXml(entry, "line")).join("")}<c:marker val="1"/>${axisIds}</c:lineChart>`;
@@ -1033,7 +1082,7 @@ function buildChartPart(sheet, object, getValue) {
   if (isScatter)
     axes = `<c:valAx><c:axId val="50010"/>${scaling(options.xScale)}<c:delete val="0"/><c:axPos val="b"/>${titleXml(options.xTitle)}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="50020"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx><c:valAx><c:axId val="50020"/>${scaling(options.yScale)}<c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/>${titleXml(options.yTitle)}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="50010"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx>`;
   else if (!isPie)
-    axes = `<c:catAx><c:axId val="50010"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${isHorizontal ? "l" : "b"}"/>${titleXml(options.xTitle)}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="50020"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="50020"/>${scaling(options.yScale)}<c:delete val="0"/><c:axPos val="${isHorizontal ? "b" : "l"}"/><c:majorGridlines/>${titleXml(options.yTitle)}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="50010"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>`;
+    axes = `<c:catAx><c:axId val="50010"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${isHorizontal ? "l" : "b"}"/>${titleXml(options.xTitle)}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="50020"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="50020"/>${scaling(options.yScale)}<c:delete val="0"/><c:axPos val="${isHorizontal ? "b" : "l"}"/><c:majorGridlines/>${titleXml(options.yTitle)}${isPercent ? '<c:numFmt formatCode="0%" sourceLinked="0"/>' : '<c:numFmt formatCode="General" sourceLinked="1"/>'}<c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="50010"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>`;
   const legend =
     options.showLegend === false
       ? ""
@@ -1376,6 +1425,14 @@ const chartGroupNames = new Set([
   "surfaceChart",
   "surface3DChart",
 ]);
+const stackedKindNames = new Set([
+  "stackedColumn",
+  "stackedBar",
+  "stackedArea",
+  "percentColumn",
+  "percentBar",
+  "percentArea",
+]);
 const describeGroup = (name) =>
   name.replace(/Chart$/, "").replace(/3D$/, " 3-D");
 
@@ -1410,6 +1467,8 @@ function readChartPart(chartSpace, sheetName, title) {
         "pieChart",
         "doughnutChart",
         "scatterChart",
+        "bubbleChart",
+        "radarChart",
       ].includes(group.local),
   );
   if (unsupported)
@@ -1422,22 +1481,33 @@ function readChartPart(chartSpace, sheetName, title) {
   const groupNames = groups.map((group) => group.local);
   const barDirection = (group) =>
     attributeOf(childOf(group, "barDir"), "val") ?? "col";
+  const groupingOf = (group) =>
+    attributeOf(childOf(group, "grouping"), "val") ?? "standard";
   if (groups.length === 1) {
-    const only = groups[0];
-    kind =
-      only.local === "barChart"
-        ? barDirection(only) === "bar"
+    const only = groups[0],
+      grouping = groupingOf(only),
+      stackedKind = ["stacked", "percentStacked"].includes(grouping)
+        ? grouping === "stacked"
+          ? "stacked"
+          : "percent"
+        : undefined;
+    if (only.local === "barChart")
+      kind = stackedKind
+        ? `${stackedKind}${barDirection(only) === "bar" ? "Bar" : "Column"}`
+        : barDirection(only) === "bar"
           ? "bar"
-          : "column"
-        : only.local === "lineChart"
-          ? "line"
-          : only.local === "areaChart"
-            ? "area"
-            : only.local === "pieChart"
-              ? "pie"
-              : only.local === "doughnutChart"
-                ? "donut"
-                : "scatter";
+          : "column";
+    else if (only.local === "areaChart")
+      kind = stackedKind ? `${stackedKind}Area` : "area";
+    else
+      kind =
+        {
+          lineChart: "line",
+          pieChart: "pie",
+          doughnutChart: "donut",
+          radarChart: "radar",
+          bubbleChart: "bubble",
+        }[only.local] ?? "scatter";
   } else if (
     groups.length === 2 &&
     groupNames.includes("barChart") &&
@@ -1456,24 +1526,39 @@ function readChartPart(chartSpace, sheetName, title) {
       reason: `${title}: this combination of chart types is not imported; the original file keeps it.`,
     };
   for (const group of groups) {
-    const grouping = attributeOf(childOf(group, "grouping"), "val");
+    const grouping = groupingOf(group);
     ["stacked", "percentStacked"].includes(grouping) &&
+      kind !== "radar" &&
+      !stackedKindNames.has(kind) &&
       notes.push(
-        `${title}: ${grouping} series are imported side by side (clustered).`,
+        `${title}: ${grouping} ${describeGroup(group.local)} series are imported unstacked; only stacked column, bar and area charts are kept stacked.`,
       );
   }
   const series = [];
   for (const group of groups)
     for (const serie of childrenOf(group, "ser"))
       series.push({ node: serie, group: group.local });
+  if (kind === "bubble") {
+    // The model's bubble convention: an X column, then one Y series, then one size series.
+    if (series.length !== 1)
+      return {
+        reason: `${title}: a bubble chart with ${series.length} series is not imported; charts here draw one Y series and one size series.`,
+      };
+    if (!childOf(series[0].node, "xVal") || !childOf(series[0].node, "bubbleSize"))
+      return {
+        reason: `${title}: the bubble series has no X values or sizes and was not imported.`,
+      };
+    series.push({ ...series[0], valueTag: "bubbleSize", isSize: true });
+    series[0].valueTag = "yVal";
+  }
   if (!series.length || series.length > 20)
     return {
       reason: `${title}: the chart needs between 1 and 20 series to be imported.`,
     };
   const entries = [];
-  for (const { node, group } of series) {
-    const isScatter = kind === "scatter";
-    const valueNode = childOf(node, isScatter ? "yVal" : "val"),
+  for (const { node, group, valueTag, isSize } of series) {
+    const isScatter = kind === "scatter" || kind === "bubble";
+    const valueNode = childOf(node, valueTag ?? (isScatter ? "yVal" : "val")),
       categoryNode = childOf(node, isScatter ? "xVal" : "cat");
     const valueRef = parseSheetReference(
       textOf(childOf(valueNode, "numRef", "f")),
@@ -1510,7 +1595,7 @@ function readChartPart(chartSpace, sheetName, title) {
           reason: `${title}: the categories must be one column of the chart's own sheet.`,
         };
     }
-    const nameNode = childOf(node, "tx");
+    const nameNode = isSize ? undefined : childOf(node, "tx");
     const nameRef = parseSheetReference(
       textOf(childOf(nameNode, "strRef", "f")),
     );
@@ -1568,8 +1653,12 @@ function readChartPart(chartSpace, sheetName, title) {
     return {
       reason: `${title}: several series without shared categories were not imported.`,
     };
-  if (kind === "scatter" && categoryColumn === undefined)
-    return { reason: `${title}: the scatter chart has no X values.` };
+  if (["scatter", "bubble"].includes(kind) && categoryColumn === undefined)
+    return { reason: `${title}: the ${kind} chart has no X values.` };
+  if (kind === "bubble" && valueColumns[0] > valueColumns[1])
+    return {
+      reason: `${title}: the bubble sizes sit left of the Y values, but charts here read the Y column first and the size column second; it was not imported.`,
+    };
   if (["pie", "donut"].includes(kind) && entries.length !== 1)
     return { reason: `${title}: a ${kind} chart needs exactly one series.` };
   const dataFirstRow = entries[0].valueRef.firstRow,
@@ -1630,7 +1719,7 @@ function readChartPart(chartSpace, sheetName, title) {
   const chartOptions = {};
   const scaleOf = (axis) =>
     childOf(axis, "scaling", "logBase") ? "log" : undefined;
-  if (kind === "scatter") {
+  if (kind === "scatter" || kind === "bubble") {
     const xAxis =
         valueAxes.find(
           (axis) => attributeOf(childOf(axis, "axPos"), "val") === "b",
