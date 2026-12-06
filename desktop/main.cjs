@@ -4,8 +4,11 @@
  * Shows the same built web application as the hosted and single-file versions, in its own window.
  * The page gets no Node or Electron access: it is served from a private `app://` address with the
  * content security policy the container server uses, in a sandboxed renderer with no preload script.
+ *
+ * CommonJS on purpose: the scheme below must be registered before the application is ready, and a
+ * CommonJS entry point is guaranteed to have run by then.
  */
-import {
+const {
   app,
   BrowserWindow,
   dialog,
@@ -13,17 +16,16 @@ import {
   protocol,
   session,
   shell,
-} from "electron";
-import { randomUUID } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
-import { basename, dirname, extname, join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+} = require("electron");
+const { randomUUID } = require("node:crypto");
+const { readFile, stat } = require("node:fs/promises");
+const { basename, extname, join, resolve, sep } = require("node:path");
 
 const APP_SCHEME = "app";
 const APP_HOST = "ledgerglass";
 const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
 const PROJECT_URL = "https://github.com/rbaran17/Ledgerglass";
-const webRoot = join(dirname(fileURLToPath(import.meta.url)), "web");
+const webRoot = join(__dirname, "web");
 
 /** File types the editor's own "Open" command accepts and the desktop shell hands over. */
 const OPENABLE_EXTENSIONS = [".xlsx", ".xlsm", ".csv", ".tsv", ".json"];

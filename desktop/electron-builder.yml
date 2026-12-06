@@ -6,7 +6,7 @@ directories:
   output: release
   buildResources: build
 files:
-  - main.mjs
+  - main.cjs
   - package.json
   - web/**
 asar: true

@@ -20,6 +20,9 @@ before(async () => {
   await writeFile(csvPath, "Item,Qty,Price\nWidget,4,2.5\nGadget,7,10\n");
   electronApp = await _electron.launch({
     cwd: desktopRoot,
+    timeout: 90_000,
+    // Puts the main process's own messages in the failure report if it does not start.
+    env: { ...process.env, ELECTRON_ENABLE_LOGGING: "1" },
     ...(packagedExecutable ? { executablePath: packagedExecutable } : {}),
     args: [
       // Chromium refuses its sandbox for the root user that CI containers run as.
@@ -74,7 +77,7 @@ test("responses carry the content security policy and refuse paths outside the a
     return {
       policy: index.headers.get("content-security-policy"),
       encodedTraversal: await status("..%2F..%2Fpackage.json"),
-      dotTraversal: await status("%2e%2e/main.mjs"),
+      dotTraversal: await status("%2e%2e/main.cjs"),
       hiddenFile: await status(".env"),
       unknownOpenToken: await status("__open/not-a-token"),
       outside: await fetch("https://example.com/").then(

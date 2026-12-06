@@ -7,7 +7,7 @@
   "author": "Ledgerglass contributors",
   "license": "MIT",
   "homepage": "https://github.com/rbaran17/Ledgerglass",
-  "main": "main.mjs",
+  "main": "main.cjs",
   "scripts": {
     "prepare-web": "node scripts/prepare-web.mjs",
     "start": "npm run prepare-web && electron .",
