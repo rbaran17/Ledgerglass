@@ -517,6 +517,9 @@ function evaluateWorkbookFormulas(
           };
         },
       );
+      workbookFormulaEngine.sheetNames = workbook.sheets.map(
+        (sheetRecord) => sheetRecord.name,
+      );
       if (installedExtensionFunctions.length) {
         const originalCallFunction = workbookFormulaEngine._callFunction.bind(
           workbookFormulaEngine,

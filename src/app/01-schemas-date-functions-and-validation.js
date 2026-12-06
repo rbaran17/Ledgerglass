@@ -1990,7 +1990,7 @@ function findVolatileFunctionNames(formulaText) {
     ...new Set(
       [
         ...strippedText.matchAll(
-          /\b(?:_xlfn\.)?(RAND|RANDBETWEEN|NOW|TODAY)\s*\(/gi,
+          /\b(?:_xlfn\.)?(RAND|RANDARRAY|RANDBETWEEN|NOW|TODAY)\s*\(/gi,
         ),
       ].map((match) => match[1].toUpperCase()),
     ),
