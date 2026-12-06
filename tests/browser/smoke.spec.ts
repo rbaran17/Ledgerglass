@@ -262,6 +262,102 @@ test("validation and comments open beside the grid", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("the watch window stays open beside the grid and shows edits", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await open(page, "demo&temporary");
+  await cell(page, "G22").click();
+  await page.getByRole("tab", { name: "Formulas", exact: true }).click();
+  await page.getByRole("button", { name: "Watch Window", exact: true }).click();
+  const panel = page.locator(".lg-tool-dock").getByRole("dialog", { name: "Watch Window" });
+  await expect(panel).toHaveAttribute("aria-modal", "false");
+  await panel.getByRole("button", { name: "Add selection", exact: true }).click();
+  await panel.getByRole("button", { name: /^(Apply|Confirm|Add)/ }).last().click();
+  await expect(panel).toContainText("1/100 watches");
+  await expect(panel).toContainText("46829.8");
+
+  // Change an input in the grid: the watched total updates while the panel stays open.
+  await cell(page, "E2").click();
+  await page.keyboard.type("25");
+  await page.keyboard.press("Enter");
+  await expect(panel).toContainText("46869.3");
+  expect(await page.locator("[inert]").count()).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test("conditional formatting, sort, filters, names and themes open beside the grid", async ({
+  page,
+}) => {
+  const errors = watchForErrors(page);
+  await open(page, "demo&temporary");
+  const docked = page.locator(".lg-tool-dock").getByRole("dialog");
+  const openTool = async (tab: string, button: string, name: string | RegExp) => {
+    await page.getByRole("tab", { name: tab, exact: true }).click();
+    await page.getByRole("button", { name: button, exact: true }).first().click();
+    await expect(docked).toHaveAccessibleName(name);
+    await expect(docked).toHaveAttribute("aria-modal", "false");
+    // Nothing spills out of the panel sideways.
+    expect(await docked.evaluate((panel) => panel.scrollWidth - panel.clientWidth)).toBeLessThan(2);
+    expect(await page.locator("[inert]").count()).toBe(0);
+  };
+  const closeTool = async () => {
+    await docked.focus().catch(() => {});
+    await docked.locator("button, input, select").first().focus();
+    await page.keyboard.press("Escape");
+    await expect(docked).toHaveCount(0);
+  };
+
+  // Conditional formatting describes the selection and follows it.
+  await select(page, "E2:E21");
+  await openTool("Home", "Conditional Formatting", "Conditional Formatting Rules Manager");
+  await expect(docked.locator("input").first()).toHaveValue("E2:E21");
+  await select(page, "G2:G21");
+  await expect(docked.locator("input").first()).toHaveValue("G2:G21");
+  await closeTool();
+
+  await select(page, "A1:J21");
+  await openTool("Data", "Custom Sort", "Custom sort");
+  await closeTool();
+  await openTool("Data", "Column Filters", "Filter population");
+  await closeTool();
+  await openTool("Formulas", "Name Manager", "Name Manager");
+  await closeTool();
+  await openTool("Page Layout", "Themes", "Themes & Cell Styles");
+  await closeTool();
+
+  // The grid is usable throughout: the last panel closed, focus is back on the sheet.
+  await page.keyboard.type("x");
+  await page.keyboard.press("Escape");
+  expect(errors).toEqual([]);
+});
+
+test("docked conditional formatting and sort apply to the sheet", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await open(page, "demo&temporary");
+  const docked = page.locator(".lg-tool-dock").getByRole("dialog");
+
+  // A rule is staged, previewed and applied; the panel stays open on the changed workbook.
+  await select(page, "E2:E21");
+  await page.getByRole("button", { name: "Conditional Formatting", exact: true }).click();
+  await docked.getByLabel("Rule value").fill("30");
+  await docked.getByRole("button", { name: "Stage new rule", exact: true }).click();
+  await docked.getByRole("button", { name: "Preview rule changes", exact: true }).click();
+  await docked.getByRole("button", { name: "Apply rules", exact: true }).click();
+  await expect(docked).toBeVisible();
+  await expect(docked).toContainText("Rules (1/100)");
+  await docked.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(docked).toHaveCount(0);
+
+  // A sort is previewed and applied from the panel.
+  await select(page, "A1:J21");
+  await page.getByRole("tab", { name: "Data", exact: true }).click();
+  await page.getByRole("button", { name: "Custom Sort", exact: true }).click();
+  await docked.getByLabel("Order").selectOption({ label: "Descending" });
+  await docked.getByRole("button", { name: "Preview sort", exact: true }).click();
+  await docked.getByRole("button", { name: "Apply sort", exact: true }).click();
+  await expect(cell(page, "A2")).toHaveAttribute("aria-label", "A2 SO-25-020");
+  expect(errors).toEqual([]);
+});
+
 test("typed formulas evaluate and recalculate", async ({ page }) => {
   const errors = watchForErrors(page);
   await open(page, "temporary");

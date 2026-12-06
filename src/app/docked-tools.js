@@ -19,6 +19,12 @@ const dockedToolModes = new Set([
   "comments",
   "hyperlink",
   "validation",
+  "conditional",
+  "themes",
+  "sort",
+  "populationFilter",
+  "names",
+  "formulaWatches",
 ]);
 
 /**
@@ -31,6 +37,8 @@ const selectionFollowingToolModes = new Set([
   "cellStyle",
   "comments",
   "hyperlink",
+  "conditional",
+  "themes",
 ]);
 
 /**

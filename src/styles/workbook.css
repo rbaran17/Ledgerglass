@@ -13934,7 +13934,7 @@ body:has(> #root > .lg-app) {
   background: #fff;
   overflow: hidden;
 }
-.lg-app .lg-tool-dock > [class$="-backdrop"] {
+.lg-app .lg-tool-dock > * {
   position: static;
   z-index: auto;
   flex: 1;
@@ -13946,7 +13946,7 @@ body:has(> #root > .lg-app) {
   background: none;
   background-color: transparent;
 }
-.lg-app .lg-tool-dock > [class$="-backdrop"] > [role="dialog"] {
+.lg-app .lg-tool-dock > * > [role="dialog"] {
   flex: 1;
   width: auto;
   min-width: 0;
@@ -13961,7 +13961,8 @@ body:has(> #root > .lg-app) {
 /* The part of a docked tool that scrolls takes the spare height, so its buttons sit at the foot. */
 .lg-app .lg-tool-dock .wt-dialog > .wt-body,
 .lg-app .lg-tool-dock .cs-dialog > form,
-.lg-app .lg-tool-dock .cs-dialog .cs-body {
+.lg-app .lg-tool-dock .cs-dialog .cs-body,
+.lg-app .lg-tool-dock .ts-dialog .ts-body {
   flex: 1 1 auto;
   min-height: 0;
   max-height: none;
@@ -13974,6 +13975,22 @@ body:has(> #root > .lg-app) {
 .lg-app .lg-tool-dock .wt-dialog > .wt-body fieldset {
   max-height: none;
   overflow: visible;
+}
+/* Custom Sort: a level's three choices go on one line and its move/remove buttons underneath. */
+.lg-app .lg-tool-dock .sort-levels > li {
+  grid-template-columns: 24px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr);
+}
+.lg-app .lg-tool-dock .sort-levels > li > .sort-level-actions {
+  grid-column: 2 / -1;
+  justify-content: flex-end;
+}
+.lg-app .lg-tool-dock .sort-levels select {
+  min-width: 0;
+  width: 100%;
+}
+/* Watch Window: the table keeps its columns and scrolls sideways inside the panel. */
+.lg-app .lg-tool-dock .fw-table-wrap {
+  overflow-x: auto;
 }
 @media (max-width: 800px) {
   .lg-app .lg-tool-dock {

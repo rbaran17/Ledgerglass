@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import i from "react/jsx-runtime";
 import ne from "react";
+import { DockedToolContext } from "./docked-tools.js";
 import {
   describeSheetDeletionImpacts,
   addWorksheet,
@@ -517,13 +518,17 @@ function CustomSortDialog(dialogProps) {
       }
     };
   (ne.useEffect(() => {
+    if (dockedTool && dockedTool.keepFocus) return;
     const activeElement = document.activeElement;
     return (
       dialogRef.current
         ?.querySelector('input[data-ui-label="Source range"]')
         ?.focus(),
       () => {
-        activeElement?.isConnected && activeElement.focus();
+        (dockedTool &&
+          document.activeElement &&
+          document.activeElement !== document.body) ||
+          (activeElement?.isConnected && activeElement.focus());
       }
     );
   }, []),
@@ -543,15 +548,20 @@ function CustomSortDialog(dialogProps) {
       Math.ceil((sortPreview?.rows.length ?? 0) / sortEngineLimits.pageSize),
     ),
     currentPage = Math.min(pageIndex, pageCount - 1);
+  // Drawn in the dock beside the grid (see docked-tools.js), or as a dialog.
+  const dockedTool = ne.useContext(DockedToolContext),
+    isDocked = !!dockedTool;
   return i.jsx("div", {
     className: "dup-backdrop",
     onMouseDown: (event) => {
-      event.target === event.currentTarget && dialogProps.onClose();
+      !isDocked &&
+        event.target === event.currentTarget &&
+        dialogProps.onClose();
     },
     children: i.jsxs("section", {
       className: "dup-dialog sort-dialog",
       role: "dialog",
-      "aria-modal": "true",
+      "aria-modal": isDocked ? "false" : "true",
       "aria-labelledby": `${dialogId}-title`,
       ref: dialogRef,
       onKeyDown: (event) => {
@@ -560,7 +570,7 @@ function CustomSortDialog(dialogProps) {
           (event.stopPropagation(),
           event.key === "Escape" &&
             (event.preventDefault(), dialogProps.onClose()),
-          event.key === "Tab")
+          event.key === "Tab" && !isDocked)
         ) {
           const focusableElements = [
             ...(dialogRef.current?.querySelectorAll(

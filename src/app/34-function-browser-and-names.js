@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import i from "react/jsx-runtime";
 import ne from "react";
+import { DockedToolContext } from "./docked-tools.js";
 import {
   parseFormulaTree,
   dateFunctionNames,
@@ -1784,10 +1785,13 @@ function FunctionAndNameDialog({
         (reportError(error), setTestResult(""));
       }
     };
+  // Drawn in the dock beside the grid (see docked-tools.js), or as a dialog.
+  const dockedTool = ne.useContext(DockedToolContext),
+    isDocked = !!dockedTool;
   return i.jsx("div", {
     className: "formula-tool-backdrop",
     onMouseDown: (event) => {
-      event.target === event.currentTarget && onClose();
+      !isDocked && event.target === event.currentTarget && onClose();
     },
     onKeyDown: (event) => {
       event.key === "Escape" && onClose();
@@ -1795,7 +1799,7 @@ function FunctionAndNameDialog({
     children: i.jsxs("section", {
       className: "formula-tools",
       role: "dialog",
-      "aria-modal": "true",
+      "aria-modal": isDocked ? "false" : "true",
       "aria-label": mode === "function" ? "Insert Function" : "Name Manager",
       children: [
         i.jsxs("header", {

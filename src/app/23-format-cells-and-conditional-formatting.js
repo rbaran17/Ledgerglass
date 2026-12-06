@@ -1041,11 +1041,15 @@ function ConditionalFormattingRulesManager(props) {
       ruleDraft.kind,
     );
   ne.useEffect(() => {
+    if (dockedTool && dockedTool.keepFocus) return;
     const activeElement = document.activeElement;
     return (
       dialogRef.current?.querySelector("button")?.focus(),
       () => {
-        activeElement?.isConnected && activeElement.focus();
+        (dockedTool &&
+          document.activeElement &&
+          document.activeElement !== document.body) ||
+          (activeElement?.isConnected && activeElement.focus());
       }
     );
   }, []);
@@ -1107,19 +1111,22 @@ function ConditionalFormattingRulesManager(props) {
         );
       }
     };
+  // Drawn in the dock beside the grid (see docked-tools.js), or as a dialog.
+  const dockedTool = ne.useContext(DockedToolContext),
+    isDocked = !!dockedTool;
   return i.jsx("div", {
     className: "cf-backdrop",
     children: i.jsxs("div", {
       ref: dialogRef,
       className: "cf-dialog",
       role: "dialog",
-      "aria-modal": "true",
+      "aria-modal": isDocked ? "false" : "true",
       "aria-labelledby": `${dialogId}-title`,
       onKeyDown: (event) => {
         if (
           (event.stopPropagation(),
           event.key === "Escape" && (event.preventDefault(), props.onClose()),
-          event.key === "Tab")
+          event.key === "Tab" && !isDocked)
         ) {
           const focusableElements = [
               ...(dialogRef.current?.querySelectorAll(
