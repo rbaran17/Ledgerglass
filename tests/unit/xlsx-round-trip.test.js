@@ -597,7 +597,7 @@ describe("charts", () => {
       ]),
     );
     expect(warnings.join("\n")).toMatch(
-      /histogram, waterfall and sparkline charts/,
+      /every other chart type/,
     );
     // The two writable charts are written; the three unwritable ones are not.
     expect(
@@ -908,7 +908,7 @@ describe("export warnings", () => {
       warning.startsWith("XLSX exported with supported values"),
     );
     expect(general).toBe(
-      "XLSX exported with supported values, formulas, styles, page layout, outline groups, dynamic-array formulas, pictures, shapes and column, bar, line, area, pie, donut, scatter and combo charts. Keep native JSON for editable review history, workbook links, PivotTables, histogram, waterfall and sparkline charts, and application metadata. Number formats may differ in Excel. External-action formulas are saved as text.",
+      "XLSX exported with supported values, formulas, styles, page layout, outline groups, dynamic-array formulas, pictures, shapes and column, bar, line, area, pie, donut, scatter and combo charts. Keep native JSON for editable review history, workbook links, PivotTables, every other chart type, and application metadata. Number formats may differ in Excel. External-action formulas are saved as text.",
     );
   });
 

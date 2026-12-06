@@ -185,7 +185,7 @@ Each of these is a read-only list. The arrays are shared with the calculator and
 export const builtinFunctionNames: ReadonlyArray<string>;
 ```
 
-Every built-in worksheet function name the calculator evaluates, in uppercase. Contains about 483 names, including `SUM` and `XLOOKUP`.
+Every built-in worksheet function name the calculator evaluates, in uppercase. Contains about 503 names, including `SUM` and `XLOOKUP`.
 
 ### statisticalFunctionNames
 

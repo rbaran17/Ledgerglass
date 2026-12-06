@@ -911,7 +911,7 @@ function buildChartPart(sheet, object, getValue) {
   const label = object.label || object.chart;
   if (!writableChartKinds.has(object.chart))
     return {
-      reason: `${label}: ${object.chart} charts are not written to XLSX (Excel stores them in a different chart format); retain the JSON workbook.`,
+      reason: `${label}: ${object.chart} charts are not written to XLSX; retain the JSON workbook.`,
     };
   const options = object.chartOptions ?? {};
   if (options.includedRows !== undefined)
