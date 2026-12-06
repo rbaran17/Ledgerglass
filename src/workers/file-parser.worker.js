@@ -197,6 +197,20 @@ import {
   xlsxExchangeSupportNotice,
 } from "../app/06c-package-and-worksheet-parsing.js";
 
+import {
+  buildDrawingPackageContext,
+  classifyArrayFormulaCells,
+  collectSpillChildAddresses,
+  markImportedExtendedParts,
+  findArrayFormulaCells,
+  fromDynamicArrayFormulaText,
+  fromSpillReferenceFormulaText,
+  importOutlineGroups,
+  importSheetDrawingObjects,
+  readDynamicArrayIndexes,
+  readSheetOutline,
+  subtractIntervals,
+} from "../app/06d-xlsx-outline-drawing-and-array-parts.js";
 import { buildExternalSourceRefreshState } from "../app/03-workbook-model/05-formula-engine-and-name-operations.js";
 import { validateFreezePanes } from "../app/03-workbook-model/07-conditional-rules-worksheet-features.js";
 import {
@@ -3196,44 +3210,6 @@ function compareFormulaCachesWithRecalculation(
         `${exchangeSchemaReport.caches.neutralized} external/action formula(s) were converted to literal text.`,
       ));
 }
-function assertNoLegacyArrayFormulas(sheetXml, sheetName) {
-  let readAttribute = (attributeText, attributeName) =>
-      new RegExp(`(?:^|\\s)${attributeName}\\s*=\\s*(["'])(.*?)\\1`, "i")
-        .exec(attributeText)?.[2]
-        ?.replace(/&#(x[0-9a-f]+|[0-9]+);/gi, (entityMatch, entityCode) =>
-          String.fromCodePoint(
-            entityCode[0].toLowerCase() === "x"
-              ? parseInt(entityCode.slice(1), 16)
-              : Number(entityCode),
-          ),
-        ),
-    cellAttributes;
-  for (let xmlMatch of sheetXml.matchAll(
-    /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(\/?)(?:\w+:)?(c|f)\b([^>]*)>/gi,
-  )) {
-    if (!xmlMatch[2]) continue;
-    if (xmlMatch[2].toLowerCase() === "c") {
-      cellAttributes =
-        xmlMatch[1] || /\/\s*$/.test(xmlMatch[3]) ? undefined : xmlMatch[3];
-      continue;
-    }
-    if (
-      cellAttributes === undefined ||
-      xmlMatch[1] ||
-      readAttribute(xmlMatch[3], "t") !== "array"
-    )
-      continue;
-    let cellAddress = readAttribute(cellAttributes, "r") ?? "unknown address",
-      rangeRef = readAttribute(xmlMatch[3], "ref") ?? cellAddress,
-      arrayFormulaKind =
-        readAttribute(cellAttributes, "cm") !== undefined
-          ? "Metadata-qualified Excel array formula (dynamic/legacy classification requires Excel metadata)"
-          : "Legacy CSE array formula";
-    throw new Error(
-      `${arrayFormulaKind} at ${sheetName}!${cellAddress}, range ${rangeRef}. Import stopped before changing the workbook. Open the original in Excel and convert the array to ordinary supported formulas or an explicitly reviewed values snapshot, then import that copy. Fixed CSE ranges and Excel array metadata are not silently treated as dynamic spills.`,
-    );
-  }
-}
 var exceljsEsModule = toEsModule(getExceljsModule(), 1);
 var papaparseEsModule = toEsModule(getPapaparseModule(), 1);
 
@@ -3674,6 +3650,8 @@ function parseXlsxWorkbookPackage(bytes, parsedPackage) {
     hiddenRowCount = 0,
     worksheetCellCount = 0,
     hasOutOfRangeFontSize = false,
+    metadataXml,
+    arrayFormulaCells = {},
     seenEntryNames = new Set(),
     unzipStream = new gc((entry) => {
       if (
@@ -3740,6 +3718,7 @@ function parseXlsxWorkbookPackage(bytes, parsedPackage) {
             return;
           }
           try {
+            entry.name === "xl/metadata.xml" && (metadataXml = xmlText);
             if (
               (isXmlPart &&
                 parseWorksheetXml(
@@ -3760,7 +3739,7 @@ function parseXlsxWorkbookPackage(bytes, parsedPackage) {
                   (hasOutOfRangeFontSize = true);
               }
             if (/^xl\/worksheets\//i.test(entry.name)) {
-              (assertNoLegacyArrayFormulas(xmlText, entry.name),
+              ((arrayFormulaCells[entry.name] = findArrayFormulaCells(xmlText)),
                 (worksheetCellCount = parseWorksheetCells(
                   xmlText,
                   entry.name,
@@ -4138,6 +4117,15 @@ function parseXlsxWorkbookPackage(bytes, parsedPackage) {
   if (archiveError) throw archiveError;
   if (entriesSeen !== size || entriesParsed !== size)
     throw new Error("The XLSX archive contains incomplete entries.");
+  let dynamicArrayIndexes = readDynamicArrayIndexes(metadataXml);
+  parsedPackage.dynamicArrays = new Map();
+  for (let [sheetPartName, arrayCells] of Object.entries(arrayFormulaCells)) {
+    if (!arrayCells.length) continue;
+    parsedPackage.dynamicArrays.set(
+      sheetPartName,
+      classifyArrayFormulaCells(sheetPartName, arrayCells, dynamicArrayIndexes),
+    );
+  }
   let importWarnings = [
     xlsxExchangeSupportNotice,
     ...parsedPackage.nameWarnings,
@@ -4635,6 +4623,33 @@ function removeCommentRelationships(zipParts) {
   }
   return changed;
 }
+function importSheetOutline(sheetRecord, sheetBytes) {
+  if (!sheetBytes) return [];
+  let sheetXml = Ao(sheetBytes);
+  if (!/outlineLevel/i.test(sheetXml)) return [];
+  let imported = importOutlineGroups(
+    readSheetOutline(sheetXml),
+    createRandomUuid,
+  );
+  if (!imported.groups.length) return imported.warnings;
+  sheetRecord.outlineGroups = imported.groups;
+  // Rows and columns hidden by a collapsed group are hidden by the group, not on their own, so
+  // that expanding the group shows them again.
+  for (let [axis, hiddenKey] of [
+    ["row", "hiddenRows"],
+    ["column", "hiddenCols"],
+  ]) {
+    let collapsedRanges = imported.groups.filter(
+      (group) => group.axis === axis && group.collapsed,
+    );
+    if (!collapsedRanges.length || !sheetRecord[hiddenKey]) continue;
+    let remaining = subtractIntervals(sheetRecord[hiddenKey], collapsedRanges);
+    remaining.length
+      ? (sheetRecord[hiddenKey] = remaining)
+      : delete sheetRecord[hiddenKey];
+  }
+  return imported.warnings;
+}
 async function importWorkbookFile(file) {
   if (/\.xltx$/i.test(file.name)) return convertXltxTemplateFile(file);
   if (/\.json$/i.test(file.name)) {
@@ -4685,7 +4700,13 @@ async function importWorkbookFile(file) {
     throw new Error("XLSX files must be 10 MB or smaller.");
   let xlsxWorkbookPackage = parseXlsxWorkbookPackage(fileBytes, xlsxMetadata),
     retainedSource = retainOriginalXlsx(fileBytes, file.name),
-    partInventory = F$(Nd(fileBytes), retainedSource.sha256),
+    fileParts = Nd(fileBytes),
+    partInventory = F$(fileParts, retainedSource.sha256),
+    drawingContext = buildDrawingPackageContext(fileParts),
+    importedChartParts = new Set(),
+    importedDrawingCounts = new Map(),
+    dynamicArrayCount = 0,
+    spillChildTotal = 0,
     exceljsWorkbook = new exceljsEsModule.default.Workbook(),
     workbookBytes = fileBytes;
   if (xlsxMetadata.names.length || xlsxMetadata.nameWarnings.length) {
@@ -4755,6 +4776,11 @@ async function importWorkbookFile(file) {
         sheetPath = xlsxMetadata.sheetRelationships.get(
           xlsxMetadata.sheetNames.get(worksheet.name) ?? "",
         ),
+        dynamicAnchors = xlsxMetadata.dynamicArrays?.get(sheetPath ?? "") ?? [],
+        spillChildren = collectSpillChildAddresses(
+          dynamicAnchors,
+          5e5 - spillChildTotal,
+        ),
         hiddenRows = xlsxMetadata.hiddenRows.get(sheetPath ?? "") ?? [],
         addInterval = (intervals, position) => {
           let lastInterval = intervals.at(-1);
@@ -4779,6 +4805,8 @@ async function importWorkbookFile(file) {
               adjustedRowHeightCount++);
         }
         for (let cell of row.cells) {
+          // The cached values of a dynamic array's spill range are not cells of their own.
+          if (spillChildren.has(cell.address)) continue;
           let sheetCell = worksheet.getCell(cell.address);
           if (
             sheetCell.isMerged &&
@@ -4810,6 +4838,20 @@ async function importWorkbookFile(file) {
           }
         }
       }
+      for (let formulaRecord of Object.values(cells))
+        typeof formulaRecord.raw == "string" &&
+          formulaRecord.raw.includes("ANCHORARRAY") &&
+          (formulaRecord.raw = `=${fromSpillReferenceFormulaText(formulaRecord.raw.slice(1))}`);
+      for (let anchor of dynamicAnchors) {
+        let anchorCell = cells[anchor.address];
+        if (
+          typeof anchorCell?.raw == "string" &&
+          anchorCell.raw.startsWith("=")
+        )
+          ((anchorCell.raw = `=${fromDynamicArrayFormulaText(anchorCell.raw.slice(1))}`),
+            dynamicArrayCount++);
+      }
+      spillChildTotal += spillChildren.size;
       let worksheetHyperlinks = listWorksheetHyperlinks(
         xlsxMetadata,
         sheetPath,
@@ -4928,6 +4970,46 @@ async function importWorkbookFile(file) {
             containerFilename: file.name,
           }),
         ));
+      xlsxWorkbookPackage.push(
+        ...importSheetOutline(sheetRecord, fileParts[sheetPath ?? ""]),
+      );
+      let drawingObjects = importSheetDrawingObjects(
+        drawingContext,
+        sheetPath ?? "",
+        sheetRecord,
+        createRandomUuid,
+      );
+      xlsxWorkbookPackage.push(...drawingObjects.warnings);
+      {
+        let acceptedObjects = [...(sheetRecord.objects ?? [])],
+          chartIndex = 0;
+        for (let drawingObject of drawingObjects.objects) {
+          try {
+            validateDrawingObjects(
+              [...acceptedObjects, drawingObject],
+              sheetRecord,
+            );
+            acceptedObjects = sheetRecord.objects;
+            drawingObject.kind === "chart" &&
+              importedChartParts.add(drawingObjects.chartParts[chartIndex]);
+            let drawingCounts = importedDrawingCounts.get(
+              drawingObjects.drawingPath,
+            ) ?? { chart: 0, shape: 0 };
+            (drawingCounts[
+              drawingObject.kind === "chart" ? "chart" : "shape"
+            ]++,
+              importedDrawingCounts.set(
+                drawingObjects.drawingPath,
+                drawingCounts,
+              ));
+          } catch (error) {
+            xlsxWorkbookPackage.push(
+              `${sheetRecord.name}: ${drawingObject.label || drawingObject.kind} was not imported: ${error.message}`,
+            );
+          }
+          drawingObject.kind === "chart" && chartIndex++;
+        }
+      }
       try {
         importPageSetup(worksheet, sheetRecord);
         let printBreakSettings = xlsxMetadata.printBreaks.get(sheetPath ?? "");
@@ -4948,6 +5030,24 @@ async function importWorkbookFile(file) {
     importedSheets,
     xlsxWorkbookPackage,
   );
+  {
+    let sourceCharts = Object.keys(fileParts).filter((partPath) =>
+      /^xl\/charts\/(?:chart|chartEx)\d+\.xml$/.test(partPath),
+    );
+    sourceCharts.length > importedChartParts.size &&
+      xlsxWorkbookPackage.push(
+        `${sourceCharts.length - importedChartParts.size} of ${sourceCharts.length} chart(s) in the source were not imported as editable charts (see the notes above for the reason of each); the original file retains them.`,
+      );
+  }
+  (dynamicArrayCount &&
+    xlsxWorkbookPackage.push(
+      `${dynamicArrayCount} dynamic-array formula(s) were imported as spilling formulas. The file's cached spill values are not kept as cells; Ledgerglass recalculates the spill range.`,
+    ),
+    markImportedExtendedParts(partInventory, {
+      chartParts: importedChartParts,
+      metadataUsed: dynamicArrayCount > 0,
+      drawingCounts: importedDrawingCounts,
+    }));
   (adjustedRowHeightCount &&
     xlsxWorkbookPackage.push(
       `${adjustedRowHeightCount} explicit row height(s) were adjusted to the supported ${21}\u2013${546} CSS-pixel range.`,
