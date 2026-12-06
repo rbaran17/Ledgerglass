@@ -97,7 +97,7 @@ export function importNativeJsonFile(
 
 /**
  * Builds an XLSX file from the workbook. `warnings` lists what XLSX cannot keep (for example
- * review history and pivot definitions); native JSON keeps everything.
+ * review history and pivot features outside the written subset); native JSON keeps everything.
  */
 export function exportWorkbookToXlsx(workbook: Workbook): Promise<{
   blob: Blob;

@@ -105,6 +105,11 @@ import {
 } from "./06d-xlsx-outline-drawing-and-array-parts.js";
 
 import {
+  addPivotPartsToPackage,
+  planPivotExports,
+} from "./06f-xlsx-pivot-parts.js";
+
+import {
   inspectionSignatureCache,
   describeImportSource,
   readGeneratedTemplateBuffer,
@@ -1878,7 +1883,7 @@ function applyHyperlinkXml(xlsxBytes, sheets) {
 async function exportWorkbookToXlsx(workbook) {
   const xlsxWorkbookPackage = [
     `Date calculations use the Gregorian ${normalizeDatePolicy(workbook.datePolicy).dateSystem} serial system, preserved in XLSX. Native JSON retains the explicit text-date order and calculation time zone; XLSX does not retain that policy or the calculation clock evidence. DATEVALUE/VALUE text interpretation and TODAY/NOW results may change in Excel. Export calculation evidence separately and review calendar-sensitive formulas.`,
-    "XLSX exported with supported values, formulas, styles, page layout, outline groups, dynamic-array formulas, pictures, shapes and column, bar, line, area, pie, donut, scatter, combo, stacked and 100% stacked column, bar and area, radar and bubble charts. Keep native JSON for editable review history, workbook links, PivotTables, every other chart type (including box and whisker, funnel, treemap and sunburst, which use a chart format this export does not write), and application metadata. Number formats may differ in Excel. External-action formulas are saved as text.",
+    "XLSX exported with supported values, formulas, styles, page layout, outline groups, dynamic-array formulas, pictures, shapes and column, bar, line, area, pie, donut, scatter, combo, stacked and 100% stacked column, bar and area, radar and bubble charts, and PivotTables with row, column and value fields (sum, count, average, min, max), grand totals and item filters. Keep native JSON for editable review history, workbook links, PivotTable features Excel cannot hold here (calculated fields, date grouping, field sorting, slicers, timelines, Show values as, distinct count), every other chart type (including box and whisker, funnel, treemap and sunburst, which use a chart format this export does not write), and application metadata. Number formats may differ in Excel. External-action formulas are saved as text.",
   ];
   (workbook.styleCatalog ||
     workbook.sheets.some((sheet) =>
@@ -1938,10 +1943,6 @@ async function exportWorkbookToXlsx(workbook) {
     workbookInput.whatIfAnalyses?.length &&
       xlsxWorkbookPackage.push(
         "What-if scenario and sensitivity definitions, retained assumptions and baseline evidence are native JSON metadata. XLSX preserves report cells only; native Excel Scenario Manager and data-table formulas are not created. Keep native JSON to reopen and refresh the analysis.",
-      ),
-    workbookInput.sheets.some((sheet) => sheet.pivots?.length) &&
-      xlsxWorkbookPackage.push(
-        "Native PivotTable definitions, slicers, timelines, Show values as settings, field sorting, PivotCharts, calculated fields, grouping, refresh fingerprints and freshness labels are not preserved in XLSX. Only the current output cells are exported; keep native JSON and export pivot context to verify and refresh the result.",
       ),
     (workbookInput.tableEvidence?.length ||
       workbookInput.sheets.some((sheet) =>
@@ -2054,6 +2055,8 @@ async function exportWorkbookToXlsx(workbook) {
     workbookInput,
     xlsxWorkbookPackage,
   );
+  const pivotPlan = planPivotExports(workbookInput);
+  xlsxWorkbookPackage.push(...pivotPlan.warnings);
   const outlineLayouts = workbookInput.sheets.map(describeOutline),
     dynamicArrayAnchors = new Map(),
     plainArrayFormulas = [];
@@ -2243,6 +2246,9 @@ async function exportWorkbookToXlsx(workbook) {
       }
       cell.note && (worksheetCell.note = cell.note);
     }
+    for (const pivotCell of pivotPlan.extraCells)
+      pivotCell.sheetIndex === sheetIndex &&
+        (worksheet.getCell(pivotCell.address).value = pivotCell.value);
     (buildTableCellEntries(worksheet, sheet),
       serializeWorksheetRuleXml(worksheet, sheet),
       xlsxWorkbookPackage.push(
@@ -2293,6 +2299,7 @@ async function exportWorkbookToXlsx(workbook) {
         workbookWithSettings.getTypedValue(sheetId, address).value,
     }),
   ),
+    addPivotPartsToPackage(extendedEntries, pivotPlan.plans),
     (bytes = zipSync(extendedEntries)));
   const dynamicArrayCount = [...dynamicArrayAnchors.values()].reduce(
     (total, anchors) => total + anchors.length,
