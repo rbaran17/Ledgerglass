@@ -18,6 +18,7 @@ import {
   getCurrentCalculatorRecord,
   assertRangeCellBudget,
   getIsolatedCalculation,
+  canCalculateDirectly,
   findSheetOrThrow,
   carryCalculatorRecordForward,
   formatOccupiedRangeAddress,
@@ -913,7 +914,7 @@ function useCalculationRun(
         ? undefined
         : (calculationWorkerFactory ??
           (typeof Worker == "function" ? createCalculationWorker : undefined)),
-    workerSession = ne.useMemo(
+    availableWorkerSession = ne.useMemo(
       () =>
         resolvedWorkerFactory
           ? new CalculationWorkerSession(
@@ -923,6 +924,11 @@ function useCalculationRun(
           : undefined,
       [resolvedWorkerFactory, activeReliabilityMonitor],
     ),
+    // Small workbooks are calculated here, on the page: no #PENDING! between an edit and its result.
+    workerSession =
+      availableWorkerSession && !canCalculateDirectly(activeWorkbook)
+        ? availableWorkerSession
+        : undefined,
     [calculationVersion, setCalculationVersion] = ne.useState(0),
     completedHandlerRef = ne.useRef(handleCalculationCompleted);
   completedHandlerRef.current = handleCalculationCompleted;
@@ -966,7 +972,10 @@ function useCalculationRun(
       [activeWorkbook, workerSession, calculationVersion],
     );
   return (
-    ne.useEffect(() => () => workerSession?.dispose(), [workerSession]),
+    ne.useEffect(
+      () => () => availableWorkerSession?.dispose(),
+      [availableWorkerSession],
+    ),
     ne.useEffect(() => {
       if (!workerSession) return;
       const abortController = new AbortController(),
@@ -2227,7 +2236,20 @@ function RibbonCommandButton({
   title,
   className = "",
   dropdown = false,
+  menu,
 }) {
+  if (menu)
+    return i.jsx(RibbonCommandMenu, {
+      commandId,
+      reason,
+      icon,
+      label,
+      disabled,
+      large,
+      title,
+      className,
+      menu,
+    });
   return i.jsxs("button", {
     "data-workbook-command": commandId,
     "aria-description": reason,
@@ -2243,6 +2265,181 @@ function RibbonCommandButton({
       i.jsx("span", { className: "xl-command-label", children: label }),
       dropdown &&
         i.jsx(ChevronDown, { className: "xl-command-chevron", size: 10 }),
+    ],
+  });
+}
+/**
+ * A ribbon command that opens a short menu under its button instead of a dialog.
+ *
+ * `menu` is a list of `{ label, run, reason }` items and `{ separator: true }` dividers. An item
+ * with a `reason` is shown but cannot be chosen. The last item is normally the way into the full
+ * dialog, so nothing the dialog offers is lost.
+ */
+function RibbonCommandMenu({
+  commandId,
+  reason,
+  icon,
+  label,
+  disabled,
+  large,
+  title,
+  className = "",
+  menu,
+}) {
+  const [isOpen, setIsOpen] = ne.useState(false),
+    [position, setPosition] = ne.useState(null),
+    wrapperRef = ne.useRef(null),
+    triggerRef = ne.useRef(null),
+    menuRef = ne.useRef(null),
+    menuId = ne.useId(),
+    close = (shouldRefocus) => {
+      (setIsOpen(false), setPosition(null));
+      shouldRefocus && triggerRef.current?.focus();
+    };
+  ne.useLayoutEffect(() => {
+    if (!isOpen) return;
+    const place = () => {
+      const triggerRect = triggerRef.current?.getBoundingClientRect(),
+        menuRect = menuRef.current?.getBoundingClientRect();
+      triggerRect &&
+        menuRect &&
+        setPosition({
+          left: Math.max(
+            8,
+            Math.min(triggerRect.left, window.innerWidth - menuRect.width - 8),
+          ),
+          top: Math.max(
+            8,
+            Math.min(
+              triggerRect.bottom + 2,
+              window.innerHeight - menuRect.height - 8,
+            ),
+          ),
+        });
+    };
+    place();
+    // The ribbon scrolls sideways on narrow windows; keep the menu under its button.
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [isOpen]);
+  ne.useEffect(() => {
+    if (!isOpen) return;
+    const focusFrameId = requestAnimationFrame(() =>
+        menuRef.current
+          ?.querySelector('[role="menuitem"]:not([aria-disabled="true"])')
+          ?.focus(),
+      ),
+      handleOutside = (event) => {
+        wrapperRef.current?.contains(event.target) || close(false);
+      };
+    document.addEventListener("pointerdown", handleOutside);
+    return () => {
+      cancelAnimationFrame(focusFrameId);
+      document.removeEventListener("pointerdown", handleOutside);
+    };
+  }, [isOpen]);
+  const isUnavailable = disabled || !menu.length;
+  return i.jsxs("div", {
+    ref: wrapperRef,
+    className: `xl-command-menu-control ${large ? "xl-command-menu-large" : ""}`,
+    onKeyDown: (event) => {
+      if (!isOpen || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === "Escape" || event.key === "Tab") {
+        (event.key === "Escape" && event.preventDefault(),
+          event.stopPropagation(),
+          close(event.key === "Escape"));
+        return;
+      }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      (event.preventDefault(), event.stopPropagation());
+      const items = Array.from(
+          menuRef.current?.querySelectorAll(
+            '[role="menuitem"]:not([aria-disabled="true"])',
+          ) ?? [],
+        ),
+        activeIndex = items.indexOf(document.activeElement),
+        nextIndex =
+          event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? items.length - 1
+              : activeIndex < 0
+                ? event.key === "ArrowDown"
+                  ? 0
+                  : items.length - 1
+                : (activeIndex +
+                    (event.key === "ArrowDown" ? 1 : items.length - 1)) %
+                  items.length;
+      items[nextIndex]?.focus();
+    },
+    children: [
+      i.jsxs("button", {
+        ref: triggerRef,
+        "data-workbook-command": commandId,
+        "aria-description": reason,
+        type: "button",
+        className: `xl-command ${large ? "xl-command-large" : ""} ${isOpen ? "xl-command-active" : ""} ${className}`,
+        disabled: isUnavailable,
+        title: reason ? `${label}: ${reason}` : (title ?? label),
+        "aria-label": resolveRibbonCommandLabel(label),
+        "aria-haspopup": "menu",
+        "aria-expanded": isOpen,
+        "aria-controls": isOpen ? menuId : undefined,
+        onClick: () => (isOpen ? close(false) : setIsOpen(true)),
+        onKeyDown: (event) => {
+          !isOpen &&
+            event.key === "ArrowDown" &&
+            (event.preventDefault(), setIsOpen(true));
+        },
+        children: [
+          i.jsx("span", { className: "xl-command-icon", children: icon }),
+          i.jsx("span", { className: "xl-command-label", children: label }),
+          i.jsx(ChevronDown, { className: "xl-command-chevron", size: 10 }),
+        ],
+      }),
+      isOpen &&
+        !isUnavailable &&
+        i.jsx("div", {
+          ref: menuRef,
+          id: menuId,
+          className: "xl-command-menu",
+          role: "menu",
+          "aria-label": resolveRibbonCommandLabel(label),
+          style: position ?? { left: 0, top: 0, visibility: "hidden" },
+          children: menu.map((item, itemIndex) =>
+            item.separator
+              ? i.jsx(
+                  "div",
+                  { role: "separator", className: "xl-command-menu-separator" },
+                  `separator-${itemIndex}`,
+                )
+              : i.jsxs(
+                  "button",
+                  {
+                    type: "button",
+                    role: "menuitem",
+                    tabIndex: -1,
+                    "aria-disabled": !!item.reason,
+                    "aria-description": item.reason,
+                    title: item.reason
+                      ? `${item.label}: ${item.reason}`
+                      : item.label,
+                    onClick: () => {
+                      item.reason || (close(true), item.run());
+                    },
+                    children: [
+                      item.label,
+                      item.reason && i.jsx("small", { children: item.reason }),
+                    ],
+                  },
+                  item.label,
+                ),
+          ),
+        }),
     ],
   });
 }

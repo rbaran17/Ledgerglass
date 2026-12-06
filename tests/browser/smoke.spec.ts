@@ -50,6 +50,106 @@ test("demo workbook calculates cross-sheet formulas", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a typed formula shows its result without a pending placeholder", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await open(page, "temporary");
+  await select(page, "B2");
+  await page.keyboard.type("40");
+  await page.keyboard.press("Enter");
+  // Record every text the grid shows from here on, including ones replaced within a frame or two.
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { __pendingSeen: string[] }).__pendingSeen = seen;
+    const note = () => {
+      if (document.querySelector('[role="grid"]')?.textContent?.includes("#PENDING!"))
+        seen.push("#PENDING!");
+    };
+    new MutationObserver(note).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    });
+  });
+  await page.keyboard.type("=B2*2+1");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, "B3")).toHaveAttribute("aria-label", "B3 81");
+  await select(page, "B2");
+  await page.keyboard.type("10");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, "B3")).toHaveAttribute("aria-label", "B3 21");
+  expect(
+    await page.evaluate(() => (window as unknown as { __pendingSeen: string[] }).__pendingSeen),
+  ).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("ribbon dropdowns act in one step and can be undone", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await open(page, "demo&temporary");
+  await select(page, "A3:B4");
+  const insertRow = page.getByRole("button", { name: "Insert Row", exact: true });
+
+  // Keyboard: the menu opens under its button, arrows move, Escape returns to the button.
+  await insertRow.focus();
+  await page.keyboard.press("ArrowDown");
+  const menu = page.getByRole("menu", { name: "Insert Row" });
+  await expect(menu.getByRole("menuitem", { name: "Insert rows above" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "Insert rows below" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(insertRow).toBeFocused();
+
+  // Clicking elsewhere closes it without changing anything.
+  await insertRow.click();
+  await expect(menu).toBeVisible();
+  await cell(page, "F12").click();
+  await expect(menu).toHaveCount(0);
+  await expect(cell(page, "A3")).toHaveAttribute("aria-label", "A3 SO-25-002");
+
+  // One step, no dialog: two rows are selected, so two rows are inserted above them.
+  await select(page, "A3:B4");
+  await insertRow.click();
+  await menu.getByRole("menuitem", { name: "Insert rows above" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(cell(page, "A5")).toHaveAttribute("aria-label", "A5 SO-25-002");
+  // The total moved down with its rows and its formula follows them.
+  await expect(cell(page, "G24")).toHaveAttribute("aria-label", "G24 46829.8");
+  await expect(cell(page, "G24")).toHaveAttribute("title", "G24 · =SUM(G2:G23)");
+
+  // Focus is back on the grid, so undo works straight away.
+  await page.keyboard.press("Control+z");
+  await expect(cell(page, "A3")).toHaveAttribute("aria-label", "A3 SO-25-002");
+
+  // The full dialog is still one item away.
+  await insertRow.click();
+  await menu.getByRole("menuitem", { name: "Insert, delete or move rows…" }).click();
+  await expect(page.getByRole("dialog", { name: "Insert / Delete / Move Rows" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("a merge that would hide values goes to the preview instead of acting", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await open(page, "demo&temporary");
+  const mergeMenu = async (item: string) => {
+    await page.getByRole("button", { name: "Merge & Center", exact: true }).click();
+    await page.getByRole("menuitem", { name: item, exact: true }).click();
+  };
+  // Empty cells: merged at once.
+  await select(page, "L2:M3");
+  await mergeMenu("Merge cells");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "Merge cells" })).toBeVisible();
+  // Cells holding values: nothing changes until the preview is confirmed.
+  await select(page, "A2:B3");
+  await mergeMenu("Merge cells");
+  await expect(page.getByRole("dialog")).toContainText("SO-25-002");
+  await page.keyboard.press("Escape");
+  await expect(cell(page, "A3")).toHaveAttribute("aria-label", "A3 SO-25-002");
+  expect(errors).toEqual([]);
+});
+
 test("typed formulas evaluate and recalculate", async ({ page }) => {
   const errors = watchForErrors(page);
   await open(page, "temporary");
@@ -228,6 +328,7 @@ test("schedule PDF export produces a PDF file", async ({ page }) => {
   await page.getByRole("button", { name: "AutoFit Column Width" }).click();
   await page.getByRole("tab", { name: "Page Layout", exact: true }).click();
   await page.getByRole("button", { name: "Margins", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Custom margins…", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Page setup and print preview" });
   await dialog.getByRole("button", { name: "Create PDF", exact: true }).click();
   const link = dialog.getByRole("link", { name: /Download PDF/ });

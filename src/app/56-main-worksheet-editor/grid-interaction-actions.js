@@ -1,14 +1,25 @@
 import { buildSourceImportRecord } from "../09-workbook-links.js";
 import {
+  EQ as groupOutlineRange,
   _t,
   addWorksheet,
+  applyPrintLayoutChange,
   columnIndexToLetters,
+  createDefaultPageSetup,
   enumerateSelectionCells,
   findOccupiedRangeBounds,
+  mergeWorksheetCells,
   parseRangeAddress,
   renameWorkbook,
   resolveEffectiveCellStyle,
+  setFreezePanes,
+  setFreezePanesAtCell,
+  setHiddenAxisRange,
+  setSplitPanes,
+  yQ as unhideWholeAxis,
 } from "../03-workbook-model.js";
+import { previewMergeCells } from "../23-format-cells-and-conditional-formatting.js";
+import { applyStructuralEdit } from "../27-validation-and-structural-edits.js";
 import {
   applyCellPreview,
   buildFillPreview,
@@ -110,6 +121,260 @@ function createGridInteractionActions({
           dialogState.setAutomationInspection(undefined),
         dialogState.setActiveDialogMode(commandName));
     }
+  }
+  /** Margins in inches, as the page setup dialog stores them. */
+  const marginPresets = {
+    normal: {
+      top: 0.75,
+      bottom: 0.75,
+      left: 0.7,
+      right: 0.7,
+      header: 0.3,
+      footer: 0.3,
+    },
+    wide: { top: 1, bottom: 1, left: 1, right: 1, header: 0.5, footer: 0.5 },
+    narrow: {
+      top: 0.75,
+      bottom: 0.75,
+      left: 0.25,
+      right: 0.25,
+      header: 0.3,
+      footer: 0.3,
+    },
+  };
+  /**
+   * The commands the ribbon's dropdown menus run in one step, on the current selection, without
+   * opening a dialog. Each is one undo step. Anything that would hide or remove content is sent
+   * to the command's dialog instead, where the effect is shown before it is applied.
+   */
+  function runQuickCommand(commandName) {
+    if (!cellEditActions.commitCellEdit()) return;
+    if (selectionAreas.length > 1 && commandName !== "newSheet") {
+      operationStatusState.setErrorNotice(
+        "This command requires one rectangular range. Click a cell or enter a single range to continue.",
+      );
+      return;
+    }
+    let opensDialog = false;
+    viewAndSelectionActions.runGuardedAction(() => {
+      const sheetId = activeSheet.id,
+        rangeText = selectionState.activeSelectionRange,
+        range = parseRangeAddress(rangeText),
+        rowCount = range.lastRow - range.firstRow + 1,
+        columnCount = range.lastCol - range.firstCol + 1,
+        anchorAddress = `${columnIndexToLetters(range.firstCol)}${range.firstRow + 1}`,
+        plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`,
+        commit = (workbook, label) => {
+          workbook === activeWorkbook
+            ? operationStatusState.setStatusNotice("Nothing to change.")
+            : navigationActions.commitWorkbookEdit(workbook, label);
+        },
+        insert = (axis, index, count) =>
+          commit(
+            applyStructuralEdit(activeWorkbook, sheetId, {
+              axis,
+              index,
+              count,
+              remove: false,
+            }),
+            `Insert ${plural(count, axis)}`,
+          ),
+        updatePageLayout = (patch, label) =>
+          commit(
+            applyPrintLayoutChange(
+              activeWorkbook,
+              sheetId,
+              {
+                ...(activeSheet.pageLayout ??
+                  createDefaultPageSetup(activeSheet)),
+                ...patch,
+              },
+              { readOnly: isEditingLocked },
+            ),
+            label,
+          );
+      if (isEditingLocked) throw new Error("This workbook is read-only.");
+      switch (commandName) {
+        case "merge": {
+          const plan = previewMergeCells(activeWorkbook, sheetId, rangeText);
+          // Merging would hide values or notes: show them in the dialog before anything changes.
+          if (plan.hiddenValues || plan.xlsxBlocked) {
+            opensDialog = true;
+            dialogState.setActiveDialogMode("merge");
+            return;
+          }
+          return commit(
+            mergeWorksheetCells(activeWorkbook, sheetId, plan.range, false),
+            "Merge cells",
+          );
+        }
+        case "unmerge":
+          return commit(
+            mergeWorksheetCells(
+              activeWorkbook,
+              sheetId,
+              previewMergeCells(activeWorkbook, sheetId, rangeText, true).range,
+              true,
+            ),
+            "Unmerge cells",
+          );
+        case "insertRowAbove":
+          return insert("row", range.firstRow, rowCount);
+        case "insertRowBelow":
+          return insert("row", range.lastRow + 1, rowCount);
+        case "insertColumnLeft":
+          return insert("column", range.firstCol, columnCount);
+        case "insertColumnRight":
+          return insert("column", range.lastCol + 1, columnCount);
+        case "newSheet": {
+          const usedNames = new Set(
+            activeWorkbook.sheets.map((sheet) => sheet.name.toLowerCase()),
+          );
+          let sheetNumber = activeWorkbook.sheets.length + 1;
+          while (usedNames.has(`sheet${sheetNumber}`)) sheetNumber++;
+          const workbook = addWorksheet(activeWorkbook, `Sheet${sheetNumber}`),
+            newSheet = workbook.sheets.at(-1);
+          navigationActions.replaceWorkbookSnapshot(
+            workbook,
+            `Add sheet: ${newSheet.name}`,
+          );
+          navigationActions.switchActiveWorksheet(newSheet.id);
+          return;
+        }
+        case "hideRows":
+          return commit(
+            setHiddenAxisRange(
+              activeWorkbook,
+              sheetId,
+              "row",
+              range.firstRow,
+              range.lastRow,
+              true,
+            ),
+            "Hide selected rows",
+          );
+        case "hideColumns":
+          return commit(
+            setHiddenAxisRange(
+              activeWorkbook,
+              sheetId,
+              "column",
+              range.firstCol,
+              range.lastCol,
+              true,
+            ),
+            "Hide selected columns",
+          );
+        case "unhideRows":
+          return commit(
+            unhideWholeAxis(activeWorkbook, sheetId, "row"),
+            "Unhide all rows",
+          );
+        case "unhideColumns":
+          return commit(
+            unhideWholeAxis(activeWorkbook, sheetId, "column"),
+            "Unhide all columns",
+          );
+        case "freezeAtSelection":
+          return commit(
+            setFreezePanesAtCell(activeWorkbook, sheetId, anchorAddress),
+            `Freeze panes at ${anchorAddress}`,
+          );
+        case "freezeTopRow":
+          return commit(
+            setFreezePanes(activeWorkbook, sheetId, 1, 0),
+            "Freeze top row",
+          );
+        case "freezeFirstColumn":
+          return commit(
+            setFreezePanes(activeWorkbook, sheetId, 0, 1),
+            "Freeze first column",
+          );
+        case "unfreeze":
+          return commit(
+            setFreezePanes(activeWorkbook, sheetId, 0, 0),
+            "Unfreeze panes",
+          );
+        case "splitFour":
+        case "splitHorizontal":
+        case "splitVertical":
+          return commit(
+            setSplitPanes(activeWorkbook, sheetId, {
+              row: range.firstRow,
+              col: range.firstCol,
+              ...(commandName !== "splitVertical" ? { horizontal: 50 } : {}),
+              ...(commandName !== "splitHorizontal" ? { vertical: 50 } : {}),
+            }),
+            "Split worksheet",
+          );
+        case "removeSplit":
+          return commit(
+            setSplitPanes(activeWorkbook, sheetId),
+            "Remove split panes",
+          );
+        case "orientationPortrait":
+          return updatePageLayout(
+            { orientation: "portrait" },
+            "Set portrait orientation",
+          );
+        case "orientationLandscape":
+          return updatePageLayout(
+            { orientation: "landscape" },
+            "Set landscape orientation",
+          );
+        case "paperLetter":
+        case "paperA4":
+        case "paperLegal": {
+          const paper = commandName.slice(5).toLowerCase();
+          return updatePageLayout({ paper }, `Set paper size: ${paper}`);
+        }
+        case "marginsNormal":
+        case "marginsWide":
+        case "marginsNarrow": {
+          const preset = commandName.slice(7).toLowerCase();
+          return updatePageLayout(
+            { margins: marginPresets[preset] },
+            `Set ${preset} margins`,
+          );
+        }
+        case "printAreaSelection":
+          return updatePageLayout(
+            { printArea: rangeText },
+            `Set print area to ${rangeText}`,
+          );
+        case "printAreaClear":
+          return updatePageLayout(
+            { printArea: createDefaultPageSetup(activeSheet).printArea },
+            "Clear print area",
+          );
+        case "groupRows":
+          return commit(
+            groupOutlineRange(
+              activeWorkbook,
+              sheetId,
+              "row",
+              range.firstRow,
+              range.lastRow,
+            ),
+            `Group ${plural(rowCount, "row")}`,
+          );
+        case "groupColumns":
+          return commit(
+            groupOutlineRange(
+              activeWorkbook,
+              sheetId,
+              "column",
+              range.firstCol,
+              range.lastCol,
+            ),
+            `Group ${plural(columnCount, "column")}`,
+          );
+        default:
+          throw new Error(`Unknown command: ${commandName}`);
+      }
+    });
+    // Back to the grid, so typing and Ctrl+Z act on the sheet as they did before the menu.
+    opensDialog || viewAndSelectionActions.focusGridSurface();
   }
   function handleGridKeyDown(event) {
     if (
@@ -580,6 +845,7 @@ function createGridInteractionActions({
   }
   return {
     runEditorCommand,
+    runQuickCommand,
     handleGridKeyDown,
     commitDialogInput,
     activateGridPane,

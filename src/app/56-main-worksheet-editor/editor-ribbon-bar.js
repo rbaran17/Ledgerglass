@@ -33,6 +33,7 @@ function EditorRibbonBar({
 }) {
   return i.jsx(WorkbookRibbon, {
     onTool: gridInteractionActions.runEditorCommand,
+    onQuick: gridInteractionActions.runQuickCommand,
     sheetProtected: !!activeSheet.protection?.enabled,
     allowProtectionChange: !readOnly,
     workbookStructureProtected: !!activeWorkbook.structureProtection?.enabled,
@@ -60,11 +61,7 @@ function EditorRibbonBar({
         kind: "rename",
         value: activeWorkbook.name,
       }),
-    onAddSheet: () =>
-      dialogState.setPromptDialogState({
-        kind: "sheet",
-        value: `Sheet${activeWorkbook.sheets.length + 1}`,
-      }),
+    onAddSheet: () => gridInteractionActions.runQuickCommand("newSheet"),
     onAddRow: () => gridInteractionActions.runEditorCommand("insertRow"),
     onAddColumn: () => gridInteractionActions.runEditorCommand("insertColumn"),
     onAutoFitColumns: () =>
