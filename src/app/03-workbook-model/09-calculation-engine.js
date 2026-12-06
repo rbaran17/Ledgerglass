@@ -14,6 +14,7 @@ import {
   fileImportLimits,
   workbookLimits,
 } from "../02-text-and-financial-functions.js";
+import { installAdvancedFunctions } from "../02c-advanced-functions.js";
 import {
   string,
   number,
@@ -148,6 +149,7 @@ function evaluateWorkbookFormulas(
       : undefined,
     isReusableFormula = (textToScan) =>
       /\b(?:_xlfn\.)?(?:LET|LAMBDA)\s*\(/i.test(textToScan) ||
+      /\b(?:_xlfn\.)?(?:GROUPBY|PIVOTBY)\s*\(/i.test(textToScan) ||
       !!(hasLetOrLambdaNames && definedNamePattern?.test(textToScan)),
     externalLinkAliases = buildExternalLinkAliases(workbook),
     allSheets = [...workbook.sheets, ...externalLinkAliases.sheets],
@@ -589,6 +591,29 @@ function evaluateWorkbookFormulas(
           referenceName.replace(/^_xlfn\./i, "").toUpperCase(),
           referenceArgs,
         ) ?? callWithoutDynamicReferences(referenceName, referenceArgs);
+      installAdvancedFunctions(workbookFormulaEngine, {
+        workbook: workbook,
+        issue: issue,
+        isIssue: isFormulaError,
+        clock: clock,
+        readCell: (readSheetId, readAddress) => readCell(readSheetId, readAddress),
+        resolveRef: (reference, referenceEngine) => {
+          const descriptor =
+            reference && typeof reference == "object" && "ref" in reference
+              ? reference.ref
+              : undefined;
+          const anchor = descriptor?.from ?? descriptor;
+          if (!Number.isInteger(anchor?.row) || !Number.isInteger(anchor?.col))
+            return;
+          return {
+            sheet: getSheetByName(
+              descriptor.sheet ?? referenceEngine.position?.sheet,
+            ),
+            row: anchor.row,
+            col: anchor.col,
+          };
+        },
+      });
       if (installedExtensionFunctions.length) {
         const originalCallFunction = workbookFormulaEngine._callFunction.bind(
           workbookFormulaEngine,

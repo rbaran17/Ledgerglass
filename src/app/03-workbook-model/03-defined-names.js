@@ -31,6 +31,10 @@ import {
   evaluateLambdaHelper,
   lambdaHelperFunctionNames,
 } from "../02b-additional-functions.js";
+import {
+  closureAwareFunctionNames,
+  evaluateClosureAwareFunction,
+} from "../02c-advanced-functions.js";
 
 function evaluateDefinedNameFunction(functionName, argRefs, evaluationContext) {
   if (!modernFunctionNames.includes(functionName))
@@ -2021,6 +2025,44 @@ function evaluateReusableFormula(
               : guardedValue
           );
         }
+      }
+      if (
+        !isLocalCallee &&
+        closureAwareFunctionNames.has(functionName) &&
+        evaluationContext.supported.has(functionName)
+      ) {
+        // GROUPBY / PIVOTBY: arguments may be a LAMBDA or an eta-reduced
+        // function name such as SUM, so evaluate them to values here.
+        const closureAwareArgs = node.args.map((arg) => {
+          const meaningful = dropBlankTextTokens(arg);
+          if (!meaningful.length) return undefined;
+          const only = meaningful.length === 1 ? meaningful[0] : undefined;
+          if (
+            only?.kind === "symbol" &&
+            !only.qualifier &&
+            !localBindings.has(normalizeBindingName(only.name)) &&
+            !isBooleanConstantName(normalizeBindingName(only.name)) &&
+            !resolveNameBinding(only, sheetId) &&
+            evaluationContext.supported.has(normalizeFunctionName(only.name))
+          )
+            return {
+              kind: "builtin-function",
+              name: normalizeFunctionName(only.name),
+            };
+          return evaluateTokens(arg, source, localBindings, sheetId, callDepth + 1);
+        });
+        return evaluateClosureAwareFunction(functionName, closureAwareArgs, {
+          issue: evaluationContext.issue,
+          isIssue: evaluationContext.isIssue,
+          callFunction: (functionValue, callArgs) =>
+            isFormulaClosure(functionValue)
+              ? callLambda(functionValue, callArgs, callDepth)
+              : parseOrIssue(
+                  `${functionValue.name}(${callArgs.map((unused, argIndex) => `${y5}(${argIndex})`).join(",")})`,
+                  sheetId,
+                  callArgs,
+                ),
+        });
       }
       if (
         !isLocalCallee &&
