@@ -34,41 +34,104 @@ const openRangeMarkerPattern = /^(.*):@(\d+):(\d+):(\d+):(\d+)$/;
 const openRangeMarker = (sheetId, rect) =>
   `${sheetId}:@${rect.firstRow}:${rect.firstCol}:${rect.lastRow}:${rect.lastCol}`;
 /**
- * Adds to `affectedKeys` every formula that read an open-ended range containing
- * a changed cell. Edits to blank cells have no per-cell dependency edge, so the
- * range marker is what connects them to the formulas that read the range.
+ * A rectangular range of at least this many cells is recorded as one range
+ * marker instead of one dependency edge per cell. The marker names exactly the
+ * rectangle that was read, so it is as precise as the per-cell edges it
+ * replaces. Smaller ranges keep per-cell edges: at most 63 each, and the
+ * lookup stays a single map access.
  */
-function addOpenRangeDependents(dependentsByPrecedent, affectedKeys) {
-  const markers = [];
+const rangeMarkerMinCells = 64;
+/** Markers wider than this many columns are checked for every changed cell. */
+const maxIndexedMarkerColumns = 64;
+const dependencyKeyPattern = /^(.*):([A-Z]+)([1-9]\d*)$/;
+/**
+ * Index of the range markers among a calculation's dependency records, used to
+ * find the formulas that read a range containing a changed cell. A blank cell
+ * has no per-cell edge, so the marker is what connects an edit to it with the
+ * formulas that read the range. Lookup is by sheet and column, so the cost per
+ * changed cell follows the markers in its column, not all markers.
+ */
+function createRangeMarkerIndex(dependentsByPrecedent) {
+  const byColumn = new Map(),
+    wide = new Map();
+  let markerCount = 0;
   for (const [precedentKey, dependents] of dependentsByPrecedent) {
     if (!precedentKey.includes(":@")) continue;
     const match = openRangeMarkerPattern.exec(precedentKey);
-    match &&
-      markers.push({
-        sheetId: match[1],
+    if (!match) continue;
+    const marker = {
         firstRow: Number(match[2]),
         firstCol: Number(match[3]),
         lastRow: Number(match[4]),
         lastCol: Number(match[5]),
         dependents: dependents,
-      });
+      },
+      sheetId = match[1];
+    markerCount++;
+    if (marker.lastCol - marker.firstCol >= maxIndexedMarkerColumns) {
+      const list = wide.get(sheetId);
+      list ? list.push(marker) : wide.set(sheetId, [marker]);
+      continue;
+    }
+    for (let col = marker.firstCol; col <= marker.lastCol; col++) {
+      const bucketKey = `${sheetId}\0${col}`,
+        list = byColumn.get(bucketKey);
+      list ? list.push(marker) : byColumn.set(bucketKey, [marker]);
+    }
   }
-  if (!markers.length) return;
-  for (const changedKey of [...affectedKeys]) {
-    const match = /^(.*):([A-Z]+)([1-9]\d*)$/.exec(changedKey);
-    if (!match) continue;
-    const col = columnNumber(match[2]),
-      row = Number(match[3]);
-    for (const marker of markers)
-      if (
-        marker.sheetId === match[1] &&
-        row >= marker.firstRow &&
-        row <= marker.lastRow &&
-        col >= marker.firstCol &&
-        col <= marker.lastCol
-      )
-        for (const dependent of marker.dependents) affectedKeys.add(dependent);
-  }
+  const covers = (marker, row, col) =>
+    row >= marker.firstRow &&
+    row <= marker.lastRow &&
+    col >= marker.firstCol &&
+    col <= marker.lastCol;
+  return {
+    size: markerCount,
+    /** Calls `visit(formulaKey)` for each formula that read a range holding the cell. */
+    forEachDependent(cellKey, visit) {
+      if (!markerCount) return;
+      const match = dependencyKeyPattern.exec(cellKey);
+      if (!match) return;
+      const sheetId = match[1],
+        col = columnNumber(match[2]),
+        row = Number(match[3]);
+      for (const marker of byColumn.get(`${sheetId}\0${col}`) ?? [])
+        if (covers(marker, row, col))
+          for (const dependent of marker.dependents) visit(dependent);
+      for (const marker of wide.get(sheetId) ?? [])
+        if (covers(marker, row, col))
+          for (const dependent of marker.dependents) visit(dependent);
+    },
+  };
+}
+/** Reads a range marker back into its sheet and rectangle. */
+function parseRangeMarker(marker) {
+  const match = openRangeMarkerPattern.exec(marker);
+  return match
+    ? {
+        sheetId: match[1],
+        firstRow: Number(match[2]),
+        firstCol: Number(match[3]),
+        lastRow: Number(match[4]),
+        lastCol: Number(match[5]),
+      }
+    : undefined;
+}
+/** True when a `<sheetId>:<address>` key lies inside one of the rectangles. */
+function rangesCoverCellKey(rects, cellKey) {
+  const match = dependencyKeyPattern.exec(cellKey);
+  if (!match) return false;
+  const col = columnNumber(match[2]),
+    row = Number(match[3]);
+  for (const rect of rects)
+    if (
+      rect.sheetId === match[1] &&
+      row >= rect.firstRow &&
+      row <= rect.lastRow &&
+      col >= rect.firstCol &&
+      col <= rect.lastCol
+    )
+      return true;
+  return false;
 }
 
 /**
@@ -137,6 +200,8 @@ function createOpenRangeReader(host) {
   };
   return {
     isOpen: isOpenEndedRange,
+    /** Records a read of a large rectangle as one range marker. */
+    recordRange: recordRead,
     /**
      * For scanners that visit cells themselves (SUBTOTAL, AGGREGATE): cuts an
      * open-ended range back to the used part of the sheet and records the read.
@@ -147,8 +212,12 @@ function createOpenRangeReader(host) {
           { row: range.firstRow, col: range.firstCol },
           { row: range.lastRow, col: range.lastCol },
         )
-      )
+      ) {
+        (range.lastRow - range.firstRow + 1) *
+          (range.lastCol - range.firstCol + 1) >=
+          rangeMarkerMinCells && recordRead(sheet.id, range);
         return range;
+      }
       recordRead(sheet.id, range);
       const index = getUsedIndex(sheet);
       return {
@@ -592,7 +661,10 @@ function createDynamicReferenceFunctions(host) {
 }
 
 export {
-  addOpenRangeDependents,
+  createRangeMarkerIndex,
+  parseRangeMarker,
+  rangeMarkerMinCells,
+  rangesCoverCellKey,
   createDynamicReferenceFunctions,
   createOpenRangeReader,
   isOpenEndedRange,

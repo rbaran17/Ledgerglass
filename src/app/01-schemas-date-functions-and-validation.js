@@ -1545,7 +1545,7 @@ const calculationBudgetDefaults = Object.freeze({
   maxWorkBudget: 1e7,
   maxNesting: 64,
   memoryUnit:
-    "Cumulative accounted working data: UTF-16 text, 8-byte scalars and container allowances, including repeated intermediate allocations. This is not a browser heap or process RSS limit.",
+    "Cumulative accounted working data: UTF-16 text, 8-byte scalars and container allowances, including repeated intermediate allocations; the matrix of a range read is given back when the formula that read it finishes. This is not a browser heap or process RSS limit.",
   timing:
     "Isolated calculations terminate their worker on deadline or cancellation. Delivery of timer events is subject to host scheduling; synchronous APIs use cooperative checks.",
   scope:
@@ -1697,6 +1697,10 @@ function createCalculationBudgetTracker(workbook) {
             stopped)
           : ((workUnits += Math.max(0, units)), check()))
       );
+    },
+    /** Gives back bytes reserved for working data that is no longer held. */
+    release(releasedBytes) {
+      accountedBytes = Math.max(0, accountedBytes - Math.max(0, releasedBytes));
     },
     reserve(reservedBytes) {
       return (
