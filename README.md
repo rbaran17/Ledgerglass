@@ -284,20 +284,20 @@ Container and cluster execution was **not verified** in the recorded local hando
 
 ## Limits and compatibility
 
-| Limit                        | Current local contract                                                                                            |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Worksheet address space      | 1,048,576 rows × 16,384 columns, through XFD1048576                                                               |
-| Sheets                       | No fixed tab count; memory and workbook/file budgets apply                                                        |
-| Stored cells                 | **100,000 per workbook**, including formatting-only or note-only cells                                            |
-| Cell/formula text            | 32,767 / 4,096 UTF-16 units                                                                                       |
-| Referenced formula rectangle | 20,000 cells; whole columns and rows (`A:A`, `1:1`) are read over their used cells and are not held to this limit |
-| Dynamic array output         | 10,000 cells per array                                                                                            |
-| Assistant context/proposal   | 500 selected cells / 500 proposed patches                                                                         |
-| XLSX/CSV/TSV import          | 10 MiB; archive expansion and parser budgets also apply                                                           |
-| Native JSON save/reopen      | 50 MiB                                                                                                            |
-| Chat attachments             | Up to four per message, 5 MB per file, 10 MB across request attachments                                           |
+| Limit                        | Current local contract                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Worksheet address space      | 1,048,576 rows × 16,384 columns, through XFD1048576                                                                |
+| Sheets                       | No fixed tab count; memory and workbook/file budgets apply                                                         |
+| Stored cells                 | **500,000 per workbook**, including formatting-only or note-only cells                                             |
+| Cell/formula text            | 32,767 / 4,096 UTF-16 units                                                                                        |
+| Referenced formula rectangle | 100,000 cells; whole columns and rows (`A:A`, `1:1`) are read over their used cells and are not held to this limit |
+| Dynamic array output         | 100,000 cells per array                                                                                            |
+| Assistant context/proposal   | 500 selected cells / 500 proposed patches                                                                          |
+| XLSX/CSV/TSV import          | 32 MiB; archive expansion and parser budgets also apply                                                            |
+| Native JSON save/reopen      | 128 MiB                                                                                                            |
+| Chat attachments             | Up to four per message, 5 MB per file, 10 MB across request attachments                                            |
 
-Excel-sized addresses do not mean a fully populated Excel-sized worksheet can be processed. The limits above define the supported workload.
+Excel-sized addresses do not mean a fully populated Excel-sized worksheet can be processed. The limits above define the supported workload. Large workbooks are slower: at 500,000 cells, on the development machine, a file opens in about 7 seconds, the first calculation takes 6 to 12 seconds, and a total that depends on an edited cell updates about 5 to 9 seconds after the edit, depending on how many formulas the workbook holds. At 100,000 cells the same steps take about 1 second each. Browser autosave holds roughly 150,000 cells; larger workbooks need a host-provided store or saving to a file.
 
 ## Testing and validation
 

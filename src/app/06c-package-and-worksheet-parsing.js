@@ -129,12 +129,27 @@ const u1 = Object.freeze({
   maxPictureBytes: 2 * 1024 * 1024,
   maxConcurrent: 2,
   defaultTimeoutMs: 3e4,
-  maxTimeoutMs: 6e4,
+  maxTimeoutMs: 3e5,
+  // Extra time a file gets by default for each MiB beyond the first, so that a large import is not
+  // stopped at the 30-second default that suits a small one (a 6 MiB XLSX of 1,000,000 cells takes
+  // about a minute). An explicit timeout is used as given.
+  timeoutMsPerMiB: 17e3,
   maxJsonDepth: 128,
-  maxJsonNodes: 2e6,
-  nodeHeapMiB: 256,
-  maxResultBytes: 100 * 1024 * 1024,
+  // Native JSON holds about two nodes per stored cell (more when cells carry styles); a node is at
+  // least two bytes of text, so the file-size limit bounds this too.
+  maxJsonNodes: 8 * workbookLimits.maxCells + 2e6,
+  nodeHeapMiB: 4096,
+  maxResultBytes: 256 * 1024 * 1024,
+  // One worksheet part: an element or two per cell record, three with a formula, plus rows.
+  maxXmlElements: 4 * fileImportLimits.maxXlsxCellRecords + 1e6,
 });
+function defaultTimeoutMsFor(fileBytes) {
+  return Math.min(
+    u1.maxTimeoutMs,
+    u1.defaultTimeoutMs +
+      Math.max(0, Math.ceil(fileBytes / 1048576) - 1) * u1.timeoutMsPerMiB,
+  );
+}
 function fileByteLimitFor(operation, fileName) {
   return operation === "source"
     ? 4 * 1024 * 1024
@@ -154,7 +169,7 @@ function assertXlsxExpansionLimit(compressedSize, size, expandedTotal) {
         fileImportLimits.maxXlsxExpansionRatio)
   )
     throw new Error(
-      "The XLSX archive exceeds the safe expansion limit (50 MB or 200:1 ratio).",
+      "The XLSX archive exceeds the safe expansion limit (160 MB or 200:1 ratio).",
     );
 }
 function parseWorksheetCells(xmlText, worksheetPath, initialCellCount = 0) {
@@ -477,7 +492,7 @@ function parseWorksheetXml(xmlText, partName, partNames, workbookParseState) {
       ),
     ),
     parser.on("opentag", (startTag) => {
-      (++elementDepth > 128 || ++elementCount > 1e6) &&
+      (++elementDepth > 128 || ++elementCount > u1.maxXmlElements) &&
         throwInvalidXlsx(
           `XML complexity exceeds the supported budget in ${partName}.`,
         );
@@ -764,7 +779,7 @@ const macroEnabledContentTypes = Object.freeze({
 });
 function inspectAlternateWorkbookArchive(bytes) {
   if (bytes.length > workbookLimits.maxFileBytes)
-    throw Error("Files must be 10 MB or smaller.");
+    throw Error("Files must be 32 MB or smaller.");
   const zipDirectory = parseZipDirectory(bytes),
     entriesByName = Object.create(null),
     seenEntryNames = new Set();
@@ -2311,9 +2326,9 @@ function assertImportFileAllowed(operation, fileName, fileBytes) {
     throw new FileProcessingError(
       "FILE_LIMIT",
       fileByteLimitFor(operation, fileName) === workbookLimits.maxNativeBytes
-        ? "Native workbook exceeds the 50 MB import limit."
+        ? "Native workbook exceeds the 128 MB import limit."
         : fileByteLimitFor(operation, fileName) === workbookLimits.maxFileBytes
-          ? "Files must be 10 MB or smaller."
+          ? "Files must be 32 MB or smaller."
           : undefined,
     );
 }
@@ -2469,6 +2484,7 @@ export {
   throwInvalidXlsx,
   toFileProcessingError,
   u1,
+  defaultTimeoutMsFor,
   unsupportedArrayFormulaReasons,
   utcDateFromParts,
   validateConditionalFormatRules,

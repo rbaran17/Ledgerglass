@@ -326,6 +326,8 @@ export {
   applyBorderEditTransaction,
   applyNumberFormatTransaction,
   applyCellPatchTransaction,
+  countStoredWorkbookCells,
+  maxUndoVersions,
   buildCanonicalWorkbookSnapshot,
 } from "./03-workbook-model/12-cell-patch-transactions.js";
 export {

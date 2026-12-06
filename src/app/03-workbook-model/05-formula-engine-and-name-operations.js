@@ -991,7 +991,7 @@ function createWorkbookFormulaEngine(
                 ? 0
                 : flattenNestedValues(resolvedArg).length),
             0,
-          ) > 1e5 ||
+          ) > fileImportLimits.maxFunctionArgumentValues ||
           ([
             "REPT",
             "BASE",
@@ -1791,7 +1791,7 @@ const calculatorRecords = new WeakMap(),
       return (
         dynamicFunctionPattern.test(formulaWithoutStrings) ||
         /[{}#]/.test(formulaWithoutStrings) ||
-        /^=\s*[^()+*/]*:/.test(formulaWithoutStrings) ||
+        /^=[^()+*/]*:/.test(formulaWithoutStrings) ||
         (/\b(?:IF|IFERROR|IFNA)\s*\(/i.test(formulaWithoutStrings) &&
           formulaWithoutStrings.includes(":"))
       );
@@ -1815,17 +1815,18 @@ function buildSheetCalculationSnapshot(sheet) {
     signature = () => (cachedSignature ??= JSON.stringify(inputs()));
   isDeepFrozenValue(sheet.cells) || signature();
   for (const address in sheet.cells) {
-    const cell = sheet.cells[address],
-      cellKey = `${sheet.id}:${address}`;
+    const cell = sheet.cells[address];
     !cell.literal &&
       typeof cell.raw == "string" &&
       cell.raw.startsWith("=") &&
       formulas.push([
-        cellKey,
+        `${sheet.id}:${address}`,
         { sheetId: sheet.id, address: address, formula: cell.raw },
       ]);
   }
   const snapshot = {
+    sheetId: sheet.id,
+    cells: sheet.cells,
     inputs: inputs,
     formulas: formulas,
     signature: signature,
@@ -1895,6 +1896,12 @@ function buildWorkbookCalculationSignature(workbook) {
     isDeepFrozenValue(workbook) || signature(),
     {
       inputs: inputs,
+      sheetCells: new Map(
+        sheetSnapshots.map((sheetSnapshot) => [
+          sheetSnapshot.sheetId,
+          sheetSnapshot.cells,
+        ]),
+      ),
       formulas: formulas,
       settings: calculationSettings,
       metadata: workbookCalculationDescriptor,
@@ -1913,6 +1920,46 @@ function buildWorkbookCalculationSignature(workbook) {
       signature: signature,
     }
   );
+}
+/** The two forms of one cell count as the same input when `inputs()` would give them the same text. */
+function haveSameCellInput(cell, otherCell) {
+  return (
+    cell === otherCell ||
+    (!!cell &&
+      !!otherCell &&
+      JSON.stringify([cell.raw, !!cell.literal]) ===
+        JSON.stringify([otherCell.raw, !!otherCell.literal]))
+  );
+}
+/**
+ * Adds to `changedKeys` the key ("sheetId:address") of every cell whose input differs between the
+ * two calculation snapshots: the same set a comparison of their `inputs()` maps gives, found without
+ * building those maps. Cell records that are the same object in both snapshots (edits copy the cell
+ * map but keep the records they did not touch) are not compared. Returns false, leaving the
+ * comparison to the caller, when a snapshot does not carry its cell maps.
+ */
+function collectChangedInputKeys(snapshot, otherSnapshot, changedKeys) {
+  const cellMaps = snapshot.sheetCells,
+    otherCellMaps = otherSnapshot.sheetCells;
+  if (!cellMaps || !otherCellMaps) return false;
+  for (const sheetId of new Set([
+    ...cellMaps.keys(),
+    ...otherCellMaps.keys(),
+  ])) {
+    const cells = cellMaps.get(sheetId),
+      otherCells = otherCellMaps.get(sheetId);
+    if (cells === otherCells) continue;
+    if (cells)
+      for (const address in cells)
+        haveSameCellInput(cells[address], otherCells?.[address]) ||
+          changedKeys.add(`${sheetId}:${address}`);
+    if (otherCells)
+      for (const address in otherCells)
+        cells && address in cells
+          ? undefined
+          : changedKeys.add(`${sheetId}:${address}`);
+  }
+  return true;
 }
 function getCachedCalculationSnapshot(workbook) {
   if (!isDeepFrozenValue(workbook))
@@ -2838,6 +2885,7 @@ export {
   resolveDatePolicyContext,
   withCalculationSettings,
   getCachedCalculationSnapshot,
+  collectChangedInputKeys,
   textFilterOperators,
   normalizeComparableText,
   _O,

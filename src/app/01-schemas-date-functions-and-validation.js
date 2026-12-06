@@ -66,6 +66,20 @@ function deepFreezeValue(value) {
   for (const childValue of Object.values(value)) deepFreezeValue(childValue);
   return (Object.freeze(value), deepFrozenValueSet.add(value), value);
 }
+/**
+ * Marks `nextCells` deep-frozen without visiting its cells. It is the cell map of an edit: a copy
+ * of the deep-frozen `previousCells` in which only the records in `changedRecords` are new, none of
+ * them with a hyperlink or style binding. Returns false, and changes nothing, when the previous map
+ * is not deep-frozen (then freeze with `deepFreezeValue`).
+ */
+function adoptPatchedCellMap(previousCells, nextCells, changedRecords) {
+  if (!isDeepFrozenValue(previousCells)) return false;
+  for (const record of changedRecords) deepFreezeValue(record);
+  Object.freeze(nextCells);
+  deepFrozenValueSet.add(nextCells);
+  linkedOrBoundCellCache.set(nextCells, false);
+  return true;
+}
 const linkedOrBoundCellCache = new WeakMap();
 function hasLinkedOrBoundCells(cells) {
   if (!isDeepFrozenValue(cells)) return true;
@@ -1551,6 +1565,30 @@ const calculationBudgetDefaults = Object.freeze({
   scope:
     "Calculation inputs, intermediate values and results. The existing committed workbook, UI, parser code and runtime overhead are outside the working-data budget.",
 });
+/**
+ * How the calculation budgets that are not configured grow with a large workbook (see
+ * `resolveWorkbookCalculationBudget`). Up to `inputBytes` of estimated input data (about 50,000
+ * stored cells) the defaults above apply unchanged. Above it: working data may be the input plus
+ * `workingAllowanceBytes` plus `workingAllowanceInputFraction` of the input; the work budget is one unit per `inputBytesPerWorkUnit` bytes of input
+ * (about ten cell reads per stored cell), capped; the default time budget grows by
+ * `timeMsPerInputMiB` per MiB of input beyond `inputBytes`; the number of dependency edges one
+ * calculation may record (`dependencyEdges` below that size) is one per `inputBytesPerDependencyEdge`
+ * bytes of input (about two per stored cell). The result a worker hands back is allowed more than the
+ * working data: see `resolveCalculationResultBudgetBytes`.
+ */
+const calculationBudgetScaling = Object.freeze({
+  inputBytes: 8 * 1024 * 1024,
+  workingAllowanceBytes: 24 * 1024 * 1024,
+  workingAllowanceInputFraction: 0.5,
+  inputBytesPerWorkUnit: 16,
+  maxScaledWorkBudget: 1e8,
+  defaultTimeBudgetMs: 2500,
+  timeMsPerInputMiB: 500,
+  dependencyEdges: 2e5,
+  inputBytesPerDependencyEdge: 80,
+  resultBytesPerFormula: 1536,
+  maxScaledResultBytes: 1024 * 1024 * 1024,
+});
 function readMonotonicClockMs() {
   return typeof performance < "u" ? performance.now() : Date.now();
 }
@@ -1611,6 +1649,45 @@ function estimateValueFootprintBytes(value, memoryBudgetBytes) {
   return (visitValue(value, 0), footprintBytes);
 }
 const rD = new WeakMap();
+/** The bytes `estimateWorkbookMemoryBytes` counts for one stored cell. */
+function estimateCellFootprintBytes(cellAddress, cell) {
+  return (
+    128 +
+    2 * cellAddress.length +
+    estimateValueFootprintBytes(cell.raw, Number.POSITIVE_INFINITY)
+  );
+}
+/**
+ * After an edit builds `nextCells` from the frozen `previousCells` (which held `previousCount`
+ * cells) by setting the records in `changes` ({ address, after }), records what a full count of
+ * `nextCells` would give for its calculation footprint (`estimateWorkbookMemoryBytes`) and its
+ * serialized size (`measureSerializedBytes`) from the previous totals, so the next call for the
+ * new map does not visit every cell. Does nothing for a total the previous map has not cached.
+ */
+function carryCellMapCaches(previousCells, nextCells, changes, previousCount) {
+  if (!isDeepFrozenValue(previousCells)) return;
+  let footprintBytes = rD.get(previousCells),
+    serializedBytes = serializedByteCache.get(previousCells),
+    entryCount = previousCount;
+  for (const { address, after } of changes) {
+    const before = previousCells[address];
+    if (footprintBytes !== undefined) {
+      if (before) footprintBytes -= estimateCellFootprintBytes(address, before);
+      footprintBytes += estimateCellFootprintBytes(address, after);
+    }
+    if (serializedBytes !== undefined)
+      serializedBytes += before
+        ? measureSerializedBytes(after) - measureSerializedBytes(before)
+        : (entryCount > 0 ? 1 : 0) +
+          measureJsonStringBytes(address) +
+          1 +
+          measureSerializedBytes(after);
+    before || entryCount++;
+  }
+  footprintBytes === undefined || rD.set(nextCells, footprintBytes);
+  serializedBytes === undefined ||
+    serializedByteCache.set(nextCells, serializedBytes);
+}
 function estimateWorkbookMemoryBytes(workbook, memoryBudgetBytes) {
   let totalBytes = 1024;
   const addValue = (value) => {
@@ -1652,13 +1729,106 @@ function estimateWorkbookMemoryBytes(workbook, memoryBudgetBytes) {
   }
   return totalBytes;
 }
-function createCalculationBudgetTracker(workbook) {
-  const calculationBudget = resolveCalculationBudget(workbook.calculation);
-  let accountedBytes = estimateWorkbookMemoryBytes(
-      workbook,
-      calculationBudget.memoryBudgetBytes,
+/**
+ * What a calculation of this workbook may use. The configured settings are honoured as they are.
+ * Where a setting is not configured (memory and work budgets) or still has its default (time
+ * budget), the default grows with the workbook once its input data exceeds
+ * `calculationBudgetScaling.inputBytes`, so a large workbook is not stopped by a budget sized for
+ * a small one; at or below that size the result equals `resolveCalculationBudget` with the
+ * configured time budget. `inputBytes` is the estimated input footprint when the caller has it.
+ */
+function resolveWorkbookCalculationBudget(workbook, inputBytes) {
+  const calculation = workbook.calculation,
+    budget = resolveCalculationBudget(calculation),
+    bytes =
+      inputBytes ??
+      estimateWorkbookMemoryBytes(workbook, Number.POSITIVE_INFINITY);
+  let timeBudgetMs =
+    calculation?.timeBudgetMs ?? calculationBudgetScaling.defaultTimeBudgetMs;
+  // A structure too deep to count is infinite here and keeps the configured budgets.
+  if (Number.isFinite(bytes) && bytes > calculationBudgetScaling.inputBytes) {
+    if (calculation?.memoryBudgetMiB === undefined)
+      budget.memoryBudgetBytes = Math.max(
+        budget.memoryBudgetBytes,
+        bytes * (1 + calculationBudgetScaling.workingAllowanceInputFraction) +
+          calculationBudgetScaling.workingAllowanceBytes,
+      );
+    if (calculation?.workBudget === undefined)
+      budget.workBudget = Math.max(
+        budget.workBudget,
+        Math.min(
+          calculationBudgetScaling.maxScaledWorkBudget,
+          Math.floor(bytes / calculationBudgetScaling.inputBytesPerWorkUnit),
+        ),
+      );
+    if (timeBudgetMs === calculationBudgetScaling.defaultTimeBudgetMs)
+      timeBudgetMs +=
+        Math.ceil(
+          (bytes - calculationBudgetScaling.inputBytes) / (1024 * 1024),
+        ) * calculationBudgetScaling.timeMsPerInputMiB;
+  }
+  return {
+    ...budget,
+    timeBudgetMs: timeBudgetMs,
+    dependencyEdgeLimit:
+      Number.isFinite(bytes) && bytes > calculationBudgetScaling.inputBytes
+        ? Math.max(
+            calculationBudgetScaling.dependencyEdges,
+            Math.floor(
+              bytes / calculationBudgetScaling.inputBytesPerDependencyEdge,
+            ),
+          )
+        : calculationBudgetScaling.dependencyEdges,
+    inputBytes: bytes,
+  };
+}
+/**
+ * The size a calculation worker's result may have. A result holds a signature of the inputs (about
+ * as large as the inputs) and one record per formula, so its size follows the number of formulas,
+ * not only the size of the workbook. With a configured memory budget, or a workbook at or below
+ * `calculationBudgetScaling.inputBytes`, this is the memory budget, as before. Otherwise it is the
+ * memory budget plus the signature plus `resultBytesPerFormula` for each formula in the result,
+ * capped at `maxScaledResultBytes`.
+ */
+function resolveCalculationResultBudgetBytes(
+  workbook,
+  calculationBudget,
+  result,
+) {
+  const { memoryBudgetBytes, inputBytes } = calculationBudget;
+  if (
+    workbook.calculation?.memoryBudgetMiB !== undefined ||
+    !Number.isFinite(inputBytes) ||
+    inputBytes <= calculationBudgetScaling.inputBytes
+  )
+    return memoryBudgetBytes;
+  const signatureLength =
+      typeof result?.inputSignature == "string"
+        ? result.inputSignature.length
+        : 0,
+    formulaCount = Array.isArray(result?.report?.cells)
+      ? result.report.cells.length
+      : 0;
+  return Math.max(
+    memoryBudgetBytes,
+    Math.min(
+      calculationBudgetScaling.maxScaledResultBytes,
+      memoryBudgetBytes +
+        2 * signatureLength +
+        formulaCount * calculationBudgetScaling.resultBytesPerFormula,
     ),
-    workUnits = 0,
+  );
+}
+function createCalculationBudgetTracker(workbook) {
+  let accountedBytes = estimateWorkbookMemoryBytes(
+    workbook,
+    Number.POSITIVE_INFINITY,
+  );
+  const calculationBudget = resolveWorkbookCalculationBudget(
+    workbook,
+    accountedBytes,
+  );
+  let workUnits = 0,
     stopped,
     reason,
     startedAt = 0,
@@ -1673,7 +1843,7 @@ function createCalculationBudgetTracker(workbook) {
       ((stopped = "#LIMIT!"), (reason = "Calculation work budget exceeded")),
     !stopped &&
       elapsedMs + (nestingDepth ? readMonotonicClockMs() - startedAt : 0) >
-        (workbook.calculation?.timeBudgetMs ?? 2500) &&
+        calculationBudget.timeBudgetMs &&
       ((stopped = "#TIMEOUT!"),
       (reason = "Cooperative calculation time budget exceeded")),
     stopped
@@ -1717,8 +1887,11 @@ function createCalculationBudgetTracker(workbook) {
         check())
       );
     },
+    timeBudgetMs: calculationBudget.timeBudgetMs,
+    dependencyEdgeLimit: calculationBudget.dependencyEdgeLimit,
     report: () => ({
-      ...calculationBudget,
+      memoryBudgetBytes: calculationBudget.memoryBudgetBytes,
+      workBudget: calculationBudget.workBudget,
       accountedBytes: accountedBytes,
       workUnits: workUnits,
       ...(stopped ? { stopped: stopped, reason: reason } : {}),
@@ -2494,6 +2667,12 @@ export {
   walkFormulaNodes,
   calculationBudgetDefaults,
   resolveCalculationBudget,
+  adoptPatchedCellMap,
+  resolveWorkbookCalculationBudget,
+  resolveCalculationResultBudgetBytes,
+  calculationBudgetScaling,
+  carryCellMapCaches,
+  estimateCellFootprintBytes,
   isoDateTimeSchemaFactory,
   resolveExtensionFunctionCall,
   deepFreezeValue,

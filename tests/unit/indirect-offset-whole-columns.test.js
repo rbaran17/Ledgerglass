@@ -140,7 +140,7 @@ describe("whole-column and whole-row references", () => {
     ).toBe(5);
   });
 
-  test("a lookup table taller than the 20,000 cell rectangle limit works", () => {
+  test("a whole-column lookup table is not held to the rectangle limit", () => {
     const cells = {};
     for (let row = 1; row <= 12000; row++) {
       cells[`A${row}`] = `key${row}`;
@@ -149,8 +149,11 @@ describe("whole-column and whole-row references", () => {
     expect(evaluate('=VLOOKUP("key11999",A:B,2,FALSE)', cells).value).toBe(
       23998,
     );
-    // An ordinary rectangle of the same size is still refused.
-    expect(evaluate('=VLOOKUP("key9",A1:B12000,2,FALSE)', cells)).toMatchObject(
+    // An ordinary rectangle within the 100,000 cell limit works; a larger one is refused.
+    expect(evaluate('=VLOOKUP("key9",A1:B12000,2,FALSE)', cells).value).toBe(
+      18,
+    );
+    expect(evaluate('=VLOOKUP("key9",A1:B50001,2,FALSE)', cells)).toMatchObject(
       { type: "error", value: "#LIMIT!" },
     );
   });

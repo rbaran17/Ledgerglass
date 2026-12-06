@@ -57,6 +57,7 @@ import {
   sha256HexDigest,
   normalizeDatePolicy,
   dateSystemMaxSerial,
+  isDeepFrozenValue,
 } from "./01-schemas-date-functions-and-validation.js";
 import {
   fileImportLimits,
@@ -86,6 +87,7 @@ import {
   applyFilterConditions,
   resolveBorderEdge,
   normalizeWorkbookInput,
+  buildCanonicalWorkbookSnapshot,
   cellBorderEdges,
   columnIndexToLetters,
   buildTableCellEntries,
@@ -888,7 +890,7 @@ function exportWorksheetToCsv(workbook, sheetId, options = {}) {
     columnCount = rangeAddress.lastCol - rangeAddress.firstCol + 1;
   if (rowCount * columnCount > workbookLimits.maxCells)
     throw Error(
-      "Delimited/CSV export would expand more than 100,000 cells including blank gaps. Choose a smaller range or use native JSON.",
+      "Delimited/CSV export would expand more than 500,000 cells including blank gaps. Choose a smaller range or use native JSON.",
     );
   const delimitedImportReport = buildDelimitedImportReport(
       "export",
@@ -1087,7 +1089,7 @@ function exportWorksheetToCsv(workbook, sheetId, options = {}) {
       totalBytes > workbookLimits.maxFileBytes * 3)
     )
       throw Error(
-        "Delimited export exceeds the 10 MB output limit. Choose a smaller range.",
+        "Delimited export exceeds the 32 MB output limit. Choose a smaller range.",
       );
     (recordTexts.push(recordText),
       delimitedImportReport.records++,
@@ -1119,7 +1121,7 @@ function exportWorksheetToCsv(workbook, sheetId, options = {}) {
   }
   if (encodedBytes.length > workbookLimits.maxFileBytes)
     throw Error(
-      "CSV/TSV export exceeds the 10 MB output limit. Choose a smaller range or native JSON.",
+      "CSV/TSV export exceeds the 32 MB output limit. Choose a smaller range or native JSON.",
     );
   return (
     (delimitedImportReport.fileBytes = encodedBytes.length),
@@ -2347,7 +2349,7 @@ async function exportWorkbookToXlsx(workbook) {
   });
   if (blob.size > workbookLimits.maxFileBytes)
     throw new Error(
-      "XLSX export exceeds the 10 MB reopen limit. Reduce the workbook or use native JSON.",
+      "XLSX export exceeds the 32 MB reopen limit. Reduce the workbook or use native JSON.",
     );
   return (
     importXlsxWorkbook(bytes, {
@@ -2381,12 +2383,20 @@ async function exportWorkbookToXlsx(workbook) {
   );
 }
 function encodeNativeWorkbook(workbook) {
-  const nativeJson = JSON.stringify(normalizeWorkbookInput(workbook), null, 2);
+  // A committed workbook is already in canonical form; validating it again is the same result at the
+  // cost of a pass over every cell (several seconds at 1,000,000 cells).
+  const nativeJson = JSON.stringify(
+    isDeepFrozenValue(workbook)
+      ? buildCanonicalWorkbookSnapshot(workbook)
+      : normalizeWorkbookInput(workbook),
+    null,
+    2,
+  );
   if (
     new TextEncoder().encode(nativeJson).length > workbookLimits.maxNativeBytes
   )
     throw new Error(
-      "Native workbook exceeds the 50 MB save limit. Reduce the workbook size before saving.",
+      "Native workbook exceeds the 128 MB save limit. Reduce the workbook size before saving.",
     );
   return nativeJson;
 }

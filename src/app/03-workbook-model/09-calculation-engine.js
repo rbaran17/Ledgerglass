@@ -2,6 +2,7 @@ import {
   resolveExtensionFunctionCall,
   isWithinNestingLimit,
   createCalculationBudgetTracker,
+  resolveWorkbookCalculationBudget,
   resolveLocalDateTime,
   listInstalledExtensionFunctions,
   readMonotonicClockMs,
@@ -55,10 +56,10 @@ import {
   createWorkbookFormulaEngine,
   reportCellValueMaps,
   getCachedCalculationSnapshot,
+  collectChangedInputKeys,
   _O,
   carriedCalculatorRecords,
   ik,
-  j5,
   getCalculationInputSignature,
   pendingFormulaValue,
   isCalculationRecordCurrent,
@@ -181,37 +182,40 @@ function evaluateWorkbookFormulas(
       `\\b(?:${[...matrixResultFunctionNames, "ISFORMULA", "TEXTBEFORE", "TEXTAFTER", ...installedExtensionFunctions.filter((installedExtensionFunction) => installedExtensionFunction.fn.result.type === "matrix").map((extensionFunction) => extensionFunction.name.replaceAll(".", "\\."))].join("|")})\\s*\\(`,
       "i",
     );
-  for (const sheet of workbook.sheets)
+  for (const sheet of workbook.sheets) {
+    // A plain loop: most cells are not formulas, and building an entry for each of them costs more
+    // than reading them.
+    const candidateAddresses = [];
+    for (const candidateAddress in sheet.cells) {
+      const cell = sheet.cells[candidateAddress];
+      typeof cell.raw == "string" &&
+        cell.raw.startsWith("=") &&
+        !cell.literal &&
+        (isReusableFormula(cell.raw) ||
+          matrixFunctionPattern.test(cell.raw) ||
+          (/\b(?:IF|IFERROR|IFNA)\s*\(/i.test(cell.raw) &&
+            cell.raw.replace(/"(?:[^"]|"")*"/g, '""').includes(":")) ||
+          /[{}#]/.test(cell.raw.replace(/"(?:[^"]|"")*"/g, '""')) ||
+          /^=[^()+*/]*:/.test(cell.raw) ||
+          (/^=\s*(?:_xlfn\.)?(?:OFFSET|INDIRECT)\s*\(/i.test(cell.raw) &&
+            (cell.raw.includes(":") ||
+              (cell.raw.match(/,/g)?.length ?? 0) >= 3)) ||
+          (workbook.definedNames?.length &&
+            /^=\s*[A-Za-z_][A-Za-z0-9_.]*\s*$/.test(cell.raw))) &&
+        candidateAddresses.push(candidateAddress);
+    }
     spillCandidateAddresses.set(
       sheet.id,
-      Object.entries(sheet.cells)
-        .filter(
-          ([, cell]) =>
-            typeof cell.raw == "string" &&
-            cell.raw.startsWith("=") &&
-            !cell.literal &&
-            (isReusableFormula(cell.raw) ||
-              matrixFunctionPattern.test(cell.raw) ||
-              (/\b(?:IF|IFERROR|IFNA)\s*\(/i.test(cell.raw) &&
-                cell.raw.replace(/"(?:[^"]|"")*"/g, '""').includes(":")) ||
-              /[{}#]/.test(cell.raw.replace(/"(?:[^"]|"")*"/g, '""')) ||
-              /^=\s*[^()+*/]*:/.test(cell.raw) ||
-              (/^=\s*(?:_xlfn\.)?(?:OFFSET|INDIRECT)\s*\(/i.test(cell.raw) &&
-                (cell.raw.includes(":") ||
-                  (cell.raw.match(/,/g)?.length ?? 0) >= 3)) ||
-              (workbook.definedNames?.length &&
-                /^=\s*[A-Za-z_][A-Za-z0-9_.]*\s*$/.test(cell.raw))),
-        )
-        .map(([formulaAddress]) => formulaAddress)
-        .sort((leftAddress, rightAddress) => {
-          const leftPosition = _t(leftAddress),
-            rightPosition = _t(rightAddress);
-          return (
-            leftPosition.row - rightPosition.row ||
-            leftPosition.col - rightPosition.col
-          );
-        }),
+      candidateAddresses.sort((leftAddress, rightAddress) => {
+        const leftPosition = _t(leftAddress),
+          rightPosition = _t(rightAddress);
+        return (
+          leftPosition.row - rightPosition.row ||
+          leftPosition.col - rightPosition.col
+        );
+      }),
     );
+  }
   const openReads = new Map(),
     externalSheetIds = new Set(
       externalLinkAliases.sheets.map((externalSheet) => externalSheet.id),
@@ -424,7 +428,10 @@ function evaluateWorkbookFormulas(
               col < from.col
             )
               throw issue("#REF!");
-            if ((row - from.row + 1) * (col - from.col + 1) > 2e4)
+            if (
+              (row - from.row + 1) * (col - from.col + 1) >
+              fileImportLimits.maxFormulaRangeCells
+            )
               throw issue("#LIMIT!");
             const reserveIssue = reserveRangeBytes(
               (row - from.row + 1) * (32 + (col - from.col + 1) * 8),
@@ -1557,7 +1564,7 @@ function evaluateWorkbookFormulas(
             cellReadCount > workbookLimits.maxCells)
           )
             throw new Error(
-              "Spill discovery exceeds 100,000 calculation reads.",
+              "Spill discovery exceeds 500,000 calculation reads.",
             );
         const sheetKeyPrefix = `${entriesSheetId}:`;
         return [...spillCellValues.entries()]
@@ -1929,7 +1936,8 @@ function getIsolatedCalculation(workbook) {
         "Calculation is running separately; source inputs remain editable.",
     },
     limits: {
-      dependencyEdges: j5,
+      dependencyEdges:
+        resolveWorkbookCalculationBudget(workbook).dependencyEdgeLimit,
       cooperativeTimeBudgetMs: cachedCalculationSnapshot.settings.timeBudgetMs,
       hardInterrupt: true,
     },
@@ -2172,15 +2180,23 @@ function recalculateWorkbookFormulas(
             ? "Calculation settings or structural metadata changed"
             : "Conservative recalculation for names, dynamic references or arrays"));
   else {
-    const affectedKeys = new Set(),
-      previousInputs = cachedCalculationSnapshot.inputs(),
-      currentInputs = previousCalculation.inputs();
-    for (const inputKey of new Set([
-      ...previousInputs.keys(),
-      ...currentInputs.keys(),
-    ]))
-      previousInputs.get(inputKey) !== currentInputs.get(inputKey) &&
-        affectedKeys.add(inputKey);
+    const affectedKeys = new Set();
+    if (
+      !collectChangedInputKeys(
+        cachedCalculationSnapshot,
+        previousCalculation,
+        affectedKeys,
+      )
+    ) {
+      const previousInputs = cachedCalculationSnapshot.inputs(),
+        currentInputs = previousCalculation.inputs();
+      for (const inputKey of new Set([
+        ...previousInputs.keys(),
+        ...currentInputs.keys(),
+      ]))
+        previousInputs.get(inputKey) !== currentInputs.get(inputKey) &&
+          affectedKeys.add(inputKey);
+    }
     (formulas.forEach((formula, formulaKey) => {
       (_O.test(formula.formula) ||
         !previousCalculation.values.has(formulaKey) ||
@@ -2247,7 +2263,8 @@ function recalculateWorkbookFormulas(
       isRunning && !stopError && (stopError = calculationBudgetTracker.check()),
       isRunning &&
         !stopError &&
-        readMonotonicClockMs() - monotonicClockMs > settings.timeBudgetMs &&
+        readMonotonicClockMs() - monotonicClockMs >
+          calculationBudgetTracker.timeBudgetMs &&
         (stopError = "#TIMEOUT!"),
       isRunning ? stopError : undefined
     ),
@@ -2278,7 +2295,7 @@ function recalculateWorkbookFormulas(
               return;
           }
           currentDependencies.has(referencedKey) ||
-            (dependencyEdgeCount >= j5
+            (dependencyEdgeCount >= calculationBudgetTracker.dependencyEdgeLimit
               ? (stopError = "#LIMIT!")
               : (currentDependencies.add(referencedKey),
                 dependencyEdgeCount++));
@@ -2666,7 +2683,7 @@ function recalculateWorkbookFormulas(
       iteration: iteration,
       cells: cells,
       limits: {
-        dependencyEdges: j5,
+        dependencyEdges: calculationBudgetTracker.dependencyEdgeLimit,
         cooperativeTimeBudgetMs: settings.timeBudgetMs,
         hardInterrupt: false,
       },

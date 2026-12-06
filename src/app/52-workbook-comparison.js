@@ -5,7 +5,10 @@ import { coerceCellValueToText } from "./16-transformation-recipe-engine.js";
 import { X } from "lucide-react";
 import i from "react/jsx-runtime";
 import ne from "react";
-import { workbookLimits } from "./02-text-and-financial-functions.js";
+import {
+  workbookLimits,
+  toolCellBudget,
+} from "./02-text-and-financial-functions.js";
 import {
   formatNumberWithPattern,
   findSheetOrThrow,
@@ -2292,7 +2295,7 @@ function searchWorkbookCells(workbook, searchRequest) {
       for (const spillEntry of workbookWithSettings.getSpillEntries(sheet.id))
         candidateAddresses.add(spillEntry.address);
     for (const address of candidateAddresses) {
-      ++searchBudget.scanned > workbookLimits.maxCells &&
+      ++searchBudget.scanned > toolCellBudget &&
         throwWithMessage(
           "This search exceeds 100,000 populated cells. Narrow its scope.",
         );

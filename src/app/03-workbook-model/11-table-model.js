@@ -15,6 +15,7 @@ import {
   minRowHeight,
   maxColumnWidth,
   minColumnWidth,
+  toolCellBudget,
 } from "../02-text-and-financial-functions.js";
 import {
   isDeepFrozenValue,
@@ -24,6 +25,8 @@ import {
   normalizeDatePolicy,
   fingerprintCanonicalValue,
   deepFreezeValue,
+  adoptPatchedCellMap,
+  carryCellMapCaches,
 } from "../01-schemas-date-functions-and-validation.js";
 import {
   cloneStyleValue,
@@ -188,7 +191,7 @@ function writeAnalysisOutputBlock(
 ) {
   destination?.sheetId || assertWorkbookStructureEditable(sourceWorkbook);
   const columnCount = matrix[0]?.length ?? 0;
-  ((!columnCount || matrix.length * columnCount > workbookLimits.maxCells) &&
+  ((!columnCount || matrix.length * columnCount > toolCellBudget) &&
     throwWorkbookError("The analysis output exceeds 100,000 cells."),
     matrix.some((row) =>
       row.some(
@@ -487,7 +490,7 @@ function extractPivotDrillThrough(
           originalRow: record.locator.row,
           kind: "snapshot",
         }),
-        outputBlock.workbook.rowOrigins.length >= workbookLimits.maxCells &&
+        outputBlock.workbook.rowOrigins.length >= toolCellBudget &&
           throwWorkbookError(
             "Row provenance exceeds its 100,000 identity budget.",
           ),
@@ -516,7 +519,7 @@ function extractPivotDrillThrough(
     outputBlock.workbook.sheets.reduce(
       (total, sheet) => total + Object.keys(sheet.rowOriginIds ?? {}).length,
       0,
-    ) > workbookLimits.maxCells &&
+    ) > toolCellBudget &&
       throwWorkbookError(
         "Drill row associations exceed the 100,000 source-row budget.",
       ),
@@ -571,7 +574,7 @@ function runQueryDefinition(workbook, queryRequest) {
       ...derivedFields.map((derivedEntry) => derivedEntry.name),
     ],
     outputMatrix = [headerRow];
-  (filteredRows.length + 1) * headerRow.length > workbookLimits.maxCells &&
+  (filteredRows.length + 1) * headerRow.length > toolCellBudget &&
     throwWorkbookError("The query output exceeds 100,000 cells.");
   for (const sourceRow of filteredRows) {
     const outputRow = fieldIndexes.map(
@@ -1051,7 +1054,7 @@ function createWorksheetTable(workbook, sheetId, options) {
         throwWorkbookError("The totals row would overwrite existing cells.");
     sourceRange.lastRow++;
   }
-  (measureRangeArea(sourceRange) > workbookLimits.maxCells ||
+  (measureRangeArea(sourceRange) > toolCellBudget ||
     sheetOrThrow.tables?.some((table) =>
       rangesIntersect(sourceRange, parseRangeAddress(table.range)),
     )) &&
@@ -1162,7 +1165,7 @@ function resizeTable(workbook, sheetId, tableId, options) {
       (sourceRange.lastRow += showTotals ? 1 : -1),
     (sourceRange.lastRow >= sheetOrThrow.rowCount ||
       sourceRange.lastRow < sourceRange.firstRow ||
-      measureRangeArea(sourceRange) > workbookLimits.maxCells) &&
+      measureRangeArea(sourceRange) > toolCellBudget) &&
       throwWorkbookError(
         "The resized table does not fit the worksheet or processing budget.",
       ),
@@ -1847,7 +1850,7 @@ function normalizeWorkbookModel(workbook, canReuseFrozen) {
           populatedCellCount > workbookLimits.maxCells)
         )
           return throwWithMessage(
-            "Workbook exceeds the 100,000 populated cell limit.",
+            "Workbook exceeds the 500,000 populated cell limit.",
           );
         const reusedSheet = { ...sheet };
         return (YE.set(reusedSheet, cachedCellCount), reusedSheet);
@@ -1866,7 +1869,7 @@ function normalizeWorkbookModel(workbook, canReuseFrozen) {
           );
         if (++populatedCellCount > workbookLimits.maxCells)
           return throwWithMessage(
-            "Workbook exceeds the 100,000 populated cell limit.",
+            "Workbook exceeds the 500,000 populated cell limit.",
           );
         cells[cellAddress] = normalizeCellRecord(cell, canReuseFrozen);
       }
@@ -1972,8 +1975,7 @@ function normalizeWorkbookModel(workbook, canReuseFrozen) {
         : (seenEventIds.add(eventId),
           !Array.isArray(historyEvent.changes) ||
           historyEvent.changes.length > workbookLimits.maxPatches ||
-          (totalChangeCount += historyEvent.changes.length) >
-            workbookLimits.maxCells
+          (totalChangeCount += historyEvent.changes.length) > toolCellBudget
             ? throwWithMessage("Invalid history change count.")
             : {
                 id: eventId,
@@ -2551,7 +2553,7 @@ function duplicateWorksheet(workbook, sheetId, t) {
       Object.keys(worksheetById.cells).length >
       workbookLimits.maxCells &&
       throwWorkbookError(
-        "Duplicating this worksheet would exceed the 100,000 populated-cell budget.",
+        "Duplicating this worksheet would exceed the 500,000 populated-cell budget.",
       ));
   const sheet = structuredClone(worksheetById);
   ((sheet.id = createUuid()),
@@ -2789,6 +2791,48 @@ async function unprotectWorkbookStructure(workbook, password) {
     w0(unprotectedWorkbook)
   );
 }
+/**
+ * `t$` for a workbook that `applyCellPatchTransaction` built from the normalized `previousWorkbook`
+ * by the cell `changes` alone (none with a hyperlink or style binding). The cell maps of the
+ * sheets it did not touch are reused, and the one it changed is registered from its previous
+ * registration plus the changed records, which leaves the same state as `t$` without visiting
+ * every cell. Falls back to `t$` when a previous sheet is not registered.
+ */
+function t$AfterCellPatch(workbookModel, previousWorkbook, changes) {
+  for (
+    let sheetIndex = 0;
+    sheetIndex < workbookModel.sheets.length;
+    sheetIndex++
+  ) {
+    const sheet = workbookModel.sheets[sheetIndex],
+      previousSheet = previousWorkbook.sheets[sheetIndex];
+    if (sheet === previousSheet) continue;
+    const previousCount = previousSheet ? YE.get(previousSheet) : undefined,
+      sheetChanges = changes.filter((change) => change.sheetId === sheet.id);
+    if (
+      previousCount === undefined ||
+      previousSheet.id !== sheet.id ||
+      !adoptPatchedCellMap(
+        previousSheet.cells,
+        sheet.cells,
+        sheetChanges.map((change) => change.after),
+      )
+    )
+      return t$(workbookModel);
+    for (const change of sheetChanges) JU.add(change.after);
+    carryCellMapCaches(
+      previousSheet.cells,
+      sheet.cells,
+      sheetChanges,
+      previousCount,
+    );
+    const cellCount =
+      previousCount + sheetChanges.filter((change) => !change.before).length;
+    (QU.set(sheet.cells, cellCount), YE.set(sheet, cellCount));
+  }
+  deepFreezeValue(workbookModel);
+  return (NC.add(workbookModel), workbookModel);
+}
 function t$(workbookModel) {
   deepFreezeValue(workbookModel);
   for (const sheet of workbookModel.sheets) {
@@ -2804,6 +2848,7 @@ function t$(workbookModel) {
 }
 
 export {
+  t$AfterCellPatch,
   assertConditionalFormatPreviewCurrent,
   addWorksheet,
   setWorksheetTabColor,

@@ -16,6 +16,7 @@ import {
   sanitizeFileMessage,
   templateConversionRoutes,
   u1,
+  defaultTimeoutMsFor,
   validateIsolatedFormatInspection,
   validateWorkbookPackage,
 } from "./06c-package-and-worksheet-parsing.js";
@@ -163,7 +164,7 @@ async function runFileImport(
     );
   }
   assertImportFileAllowed(operation, file.name, file.size);
-  const timeoutMs = importOptions.timeoutMs ?? u1.defaultTimeoutMs;
+  const timeoutMs = importOptions.timeoutMs ?? defaultTimeoutMsFor(file.size);
   if (
     !Number.isInteger(timeoutMs) ||
     timeoutMs < 1 ||

@@ -4,7 +4,10 @@ import {
 } from "./01-cell-styles-and-themes.js";
 import { isNullOrEmptyValue } from "./03-defined-names.js";
 import { boundedTextSchema } from "../01-schemas-date-functions-and-validation.js";
-import { flattenNestedValues } from "../02-text-and-financial-functions.js";
+import {
+  flattenNestedValues,
+  toolCellBudget,
+} from "../02-text-and-financial-functions.js";
 import { advancedFunctionNames } from "../02c-advanced-functions.js";
 import {
   workbookLimits,
@@ -1217,7 +1220,7 @@ function normalizeRowProvenance(workbook, normalizedWorkbook) {
     return;
   if (
     !Array.isArray(workbook.rowOrigins) ||
-    workbook.rowOrigins.length > workbookLimits.maxCells
+    workbook.rowOrigins.length > toolCellBudget
   )
     throw Error(
       "Row provenance requires a registry of at most 100,000 source rows.",
@@ -1262,7 +1265,7 @@ function normalizeRowProvenance(workbook, normalizedWorkbook) {
         Number(rowKey) >= Number(sheets[sheetIndex].rowCount) ||
         typeof originId != "string" ||
         !seenIds.has(originId) ||
-        ++associationCount > workbookLimits.maxCells
+        ++associationCount > toolCellBudget
       )
         throw Error("Invalid or over-capacity source row association.");
       normalizedRowOriginIds[rowKey] = originId;
@@ -1328,7 +1331,7 @@ function assertWithinCellBudget(workbook) {
       0,
     ) > workbookLimits.maxCells &&
       throwWorkbookError(
-        "The result would exceed the 100,000 populated-cell workbook budget.",
+        "The result would exceed the 500,000 populated-cell workbook budget.",
       ),
     workbook
   );

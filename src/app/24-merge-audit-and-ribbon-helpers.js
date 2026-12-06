@@ -3,8 +3,8 @@ import i from "react/jsx-runtime";
 import ne from "react";
 import __calculationWorkerSource from "../workers/calculation.worker.js?worker-source";
 import {
-  resolveCalculationBudget,
-  estimateWorkbookMemoryBytes,
+  resolveWorkbookCalculationBudget,
+  resolveCalculationResultBudgetBytes,
   isDeepFrozenValue,
   getExtensionCacheEntries,
   estimateValueFootprintBytes,
@@ -680,7 +680,8 @@ class CalculationWorkerSession {
     const report = getIsolatedCalculation(workbook).report,
       runId = ++this.nextId,
       monotonicClockMs = readMonotonicClockMs(),
-      { memoryBudgetBytes } = resolveCalculationBudget(workbook.calculation),
+      calculationBudget = resolveWorkbookCalculationBudget(workbook),
+      { memoryBudgetBytes, timeBudgetMs } = calculationBudget,
       reliabilityRun = this.reliability?.start("calculation", "run");
     return new Promise((resolvePromise) => {
       let isSettled = false,
@@ -744,8 +745,7 @@ class CalculationWorkerSession {
         (options.signal?.addEventListener("abort", cancelFromSignal, {
           once: true,
         }),
-        estimateWorkbookMemoryBytes(workbook, memoryBudgetBytes) >
-          memoryBudgetBytes)
+        calculationBudget.inputBytes > memoryBudgetBytes)
       ) {
         settleWithSentinel(
           "#LIMIT!",
@@ -759,7 +759,7 @@ class CalculationWorkerSession {
             "#TIMEOUT!",
             "Calculation exceeded its time budget and its worker was terminated. Inputs are intact; simplify formulas or increase the budget, then retry.",
           ),
-        workbook.calculation?.timeBudgetMs ?? 2500,
+        timeBudgetMs,
       );
       try {
         ((this.worker ??= this.factory()),
@@ -767,10 +767,7 @@ class CalculationWorkerSession {
             if (isSettled) return;
             const workerMessage = data;
             if (!(!workerMessage || workerMessage.id !== runId)) {
-              if (
-                readMonotonicClockMs() - monotonicClockMs >
-                (workbook.calculation?.timeBudgetMs ?? 2500)
-              ) {
+              if (readMonotonicClockMs() - monotonicClockMs > timeBudgetMs) {
                 settleWithSentinel(
                   "#TIMEOUT!",
                   "The worker result arrived after the calculation deadline and was discarded.",
@@ -787,11 +784,16 @@ class CalculationWorkerSession {
                 );
                 return;
               }
+              const resultBudgetBytes = resolveCalculationResultBudgetBytes(
+                workbook,
+                calculationBudget,
+                workerMessage.result,
+              );
               if (
                 estimateValueFootprintBytes(
                   workerMessage.result,
-                  memoryBudgetBytes,
-                ) > memoryBudgetBytes
+                  resultBudgetBytes,
+                ) > resultBudgetBytes
               ) {
                 settleWithSentinel(
                   "#LIMIT!",
