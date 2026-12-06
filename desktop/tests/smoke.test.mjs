@@ -7,12 +7,12 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { _electron, chromium } from "playwright-core";
+import { _electron } from "playwright-core";
 
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // Set LEDGERGLASS_DESKTOP_EXECUTABLE to test a packaged application instead of the source.
 const packagedExecutable = process.env.LEDGERGLASS_DESKTOP_EXECUTABLE;
-let workDir, page, countWindows, closeApplication;
+let workDir, page, evaluateInPage, countWindows, closeApplication;
 const pageErrors = [];
 
 /** From source: the test driver starts Electron itself and can reach the main process. */
@@ -32,18 +32,31 @@ async function startFromSource(applicationArguments) {
   });
   countWindows = () => electronApp.windows().length;
   closeApplication = () => electronApp.close();
-  return electronApp.firstWindow();
+  page = await electronApp.firstWindow();
+  page.on("pageerror", (error) => pageErrors.push(String(error)));
+  await page.waitForLoadState("load");
+  evaluateInPage = (pageFunction) => page.evaluate(pageFunction);
 }
 
 /**
- * Packaged: started the way a user starts it, then observed through the browser debugging port.
- * The main process is out of reach here, so the checks that would open the system browser are
- * left to the run from source.
+ * Packaged: started the way a user starts it, then questioned over the page's own debugging
+ * socket. No browser driver attaches to the application: on Windows a driver's attach to the
+ * packaged executable sometimes never completed, although the page was up. The main process is
+ * out of reach here, so the checks that would open the system browser are left to the run from
+ * source.
  */
 async function startPackaged(applicationArguments) {
   const child = spawn(
     packagedExecutable,
-    ["--remote-debugging-port=0", ...applicationArguments],
+    [
+      "--remote-debugging-port=0",
+      // A window on a build machine with nobody at it counts as covered; keep its page running.
+      "--disable-backgrounding-occluded-windows",
+      "--disable-renderer-backgrounding",
+      "--disable-background-timer-throttling",
+      "--disable-features=CalculateNativeWinOcclusion",
+      ...applicationArguments,
+    ],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
   let output = "";
@@ -64,29 +77,98 @@ async function startPackaged(applicationArguments) {
       failed(Error(`The application exited with ${code}.\n${output}`));
     });
   });
+  let socket;
   closeApplication = async () => {
+    socket?.close();
     child.kill();
     await new Promise((done) =>
       child.exitCode === null ? child.once("exit", done) : done(),
     );
   };
-  // Shown in the log, so a start that stalls can be told from one with no window.
-  const targets = await fetch(
-    `http://${new URL(endpoint).host}/json/list`,
-  ).then((response) => response.json());
-  console.log(
-    "Debugging targets:",
-    JSON.stringify(targets.map(({ type, url }) => ({ type, url }))),
+
+  // Wait for the application's page to be listed, then open its own socket.
+  const listAddress = `http://${new URL(endpoint).host}/json/list`;
+  let target;
+  for (let attempt = 0; !target && attempt < 120; attempt++) {
+    const targets = await fetch(listAddress).then((response) =>
+      response.json(),
+    );
+    target = targets.find(
+      ({ type, url }) =>
+        type === "page" && url.startsWith("app://ledgerglass/"),
+    );
+    target || (await new Promise((done) => setTimeout(done, 250)));
+  }
+  assert.ok(
+    target,
+    `No application page among the debugging targets.\n${output}`,
   );
-  const browser = await chromium.connectOverCDP(endpoint, { timeout: 60_000 });
-  const context = browser.contexts()[0];
-  countWindows = () => context.pages().length;
-  const isApplicationPage = (candidate) =>
-    candidate.url().startsWith("app://ledgerglass/");
-  return (
-    context.pages().find(isApplicationPage) ??
-    context.waitForEvent("page", { predicate: isApplicationPage })
-  );
+  console.log("Debugging target:", target.url);
+  socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((opened, failed) => {
+    socket.addEventListener("open", opened, { once: true });
+    socket.addEventListener(
+      "error",
+      () => failed(Error("Debugging socket failed.")),
+      {
+        once: true,
+      },
+    );
+  });
+  const pending = new Map();
+  let lastId = 0;
+  socket.addEventListener("message", ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.method === "Runtime.exceptionThrown")
+      pageErrors.push(
+        message.params.exceptionDetails.exception?.description ??
+          message.params.exceptionDetails.text,
+      );
+    const waiting = pending.get(message.id);
+    if (!waiting) return;
+    pending.delete(message.id);
+    message.error
+      ? waiting.failed(Error(message.error.message))
+      : waiting.done(message.result);
+  });
+  const send = (method, params = {}) =>
+    new Promise((done, failed) => {
+      const id = ++lastId;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        failed(Error(`The page did not answer ${method} within 30 seconds.`));
+      }, 30_000);
+      pending.set(id, {
+        done: (result) => (clearTimeout(timer), done(result)),
+        failed: (error) => (clearTimeout(timer), failed(error)),
+      });
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  await send("Runtime.enable");
+  evaluateInPage = async (pageFunction) => {
+    const { result, exceptionDetails } = await send("Runtime.evaluate", {
+      expression: `(${pageFunction})()`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (exceptionDetails)
+      throw Error(
+        exceptionDetails.exception?.description ?? exceptionDetails.text,
+      );
+    return result.value;
+  };
+  countWindows = () => 1;
+}
+
+/** Repeats a check in the page until it holds. */
+async function waitInPage(pageFunction, description, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (await evaluateInPage(pageFunction)) return;
+    if (Date.now() > deadline)
+      assert.fail(`Timed out waiting for ${description}.`);
+    await new Promise((done) => setTimeout(done, 200));
+  }
 }
 
 before(async () => {
@@ -99,11 +181,9 @@ before(async () => {
     `--user-data-dir=${join(workDir, "profile")}`,
     csvPath,
   ];
-  page = await (packagedExecutable
+  await (packagedExecutable
     ? startPackaged(applicationArguments)
     : startFromSource(applicationArguments));
-  page.on("pageerror", (error) => pageErrors.push(String(error)));
-  await page.waitForLoadState("load");
 });
 
 after(async () => {
@@ -112,20 +192,32 @@ after(async () => {
 });
 
 test("the editor opens from the private application address", async () => {
-  assert.equal(page.url(), "app://ledgerglass/index.html");
-  await page.getByRole("button", { name: "Wrap Text" }).first().waitFor();
+  assert.equal(
+    await evaluateInPage(() => location.href),
+    "app://ledgerglass/index.html",
+  );
+  await waitInPage(
+    () => !!document.querySelector('button[aria-label="Wrap Text"]'),
+    "the editor's ribbon",
+  );
   assert.deepEqual(pageErrors, []);
 });
 
 test("a file passed by the system reaches the editor's import review", async () => {
-  const dialog = page.getByRole("dialog").filter({ hasText: "Delimiter" });
-  await dialog.waitFor({ timeout: 20000 });
-  await page.getByText("Widget").first().waitFor();
+  await waitInPage(
+    () =>
+      [...document.querySelectorAll('[role="dialog"]')].some(
+        (dialog) =>
+          dialog.textContent.includes("Delimiter") &&
+          dialog.textContent.includes("Widget"),
+      ),
+    "the import review showing the file's rows",
+  );
 });
 
 test("the page has no Node or Electron access", async () => {
   assert.deepEqual(
-    await page.evaluate(() => [
+    await evaluateInPage(() => [
       typeof globalThis.require,
       typeof globalThis.process,
       typeof globalThis.module,
@@ -135,7 +227,7 @@ test("the page has no Node or Electron access", async () => {
 });
 
 test("responses carry the content security policy and refuse paths outside the application", async () => {
-  const result = await page.evaluate(async () => {
+  const result = await evaluateInPage(async () => {
     const status = (path) =>
       fetch(`app://ledgerglass/${path}`).then((response) => response.status);
     const index = await fetch("app://ledgerglass/index.html");
@@ -187,7 +279,7 @@ test(
 
 test("the page can store workbooks in the application's own profile", async () => {
   assert.equal(
-    await page.evaluate(() => {
+    await evaluateInPage(() => {
       localStorage.setItem("desktop-smoke", "kept");
       return localStorage.getItem("desktop-smoke");
     }),

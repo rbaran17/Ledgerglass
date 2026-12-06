@@ -8,15 +8,13 @@
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "baseUrl": "..",
+    "types": ["node"],
     "paths": {
-      "@ledgerglass/workbook": ["types/index.d.ts"],
-      "@ledgerglass/workbook/mcp": ["types/mcp.d.ts"],
-      "@ledgerglass/workbook/node": ["types/node.d.ts"],
-      "@ledgerglass/workbook/source-gateway": ["types/source-gateway.d.ts"],
-      "@ledgerglass/workbook/source-connectors": [
-        "types/source-connectors.d.ts"
-      ]
+      "@ledgerglass/workbook": ["./index.d.ts"],
+      "@ledgerglass/workbook/mcp": ["./mcp.d.ts"],
+      "@ledgerglass/workbook/node": ["./node.d.ts"],
+      "@ledgerglass/workbook/source-gateway": ["./source-gateway.d.ts"],
+      "@ledgerglass/workbook/source-connectors": ["./source-connectors.d.ts"]
     }
   },
   "include": [
