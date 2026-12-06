@@ -1791,7 +1791,7 @@ const calculatorRecords = new WeakMap(),
       return (
         dynamicFunctionPattern.test(formulaWithoutStrings) ||
         /[{}#]/.test(formulaWithoutStrings) ||
-        /^=\s*[^()+*/]*:/.test(formulaWithoutStrings) ||
+        /^=[^()+*/]*:/.test(formulaWithoutStrings) ||
         (/\b(?:IF|IFERROR|IFNA)\s*\(/i.test(formulaWithoutStrings) &&
           formulaWithoutStrings.includes(":"))
       );

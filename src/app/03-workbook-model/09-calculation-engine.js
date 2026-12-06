@@ -196,7 +196,7 @@ function evaluateWorkbookFormulas(
           (/\b(?:IF|IFERROR|IFNA)\s*\(/i.test(cell.raw) &&
             cell.raw.replace(/"(?:[^"]|"")*"/g, '""').includes(":")) ||
           /[{}#]/.test(cell.raw.replace(/"(?:[^"]|"")*"/g, '""')) ||
-          /^=\s*[^()+*/]*:/.test(cell.raw) ||
+          /^=[^()+*/]*:/.test(cell.raw) ||
           (/^=\s*(?:_xlfn\.)?(?:OFFSET|INDIRECT)\s*\(/i.test(cell.raw) &&
             (cell.raw.includes(":") ||
               (cell.raw.match(/,/g)?.length ?? 0) >= 3)) ||
