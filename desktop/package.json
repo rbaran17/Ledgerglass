@@ -17,8 +17,8 @@
     "dist:dir": "npm run prepare-web && electron-builder --dir --publish never"
   },
   "devDependencies": {
-    "electron": "45.6.1",
+    "electron": "45.7.0",
     "electron-builder": "26.18.0",
-    "playwright-core": "^1.50.0"
+    "playwright-core": "^1.66.0"
   }
 }
